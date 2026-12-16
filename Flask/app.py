@@ -1,5 +1,4 @@
 from datetime import date
-import json
 from flask import Flask, render_template,jsonify
 from functools import lru_cache
 import subprocess, requests, re, time
@@ -23,31 +22,32 @@ def fetch_betmgm(ttl_hash=None):
 def fetch_game_data(sportsbook="fanduel"):
     cmd = ["python", "main.py", "-xgb", f"-odds={sportsbook}"]
     stdout = subprocess.check_output(cmd, cwd="../").decode()
-    data_re = re.compile(r'\n(?P<home_team>[\w ]+)(\((?P<home_confidence>[\d+\.]+)%\))? vs (?P<away_team>[\w ]+)(\((?P<away_confidence>[\d+\.]+)%\))?: (?P<ou_pick>OVER|UNDER) (?P<ou_value>[\d+\.]+) (\((?P<ou_confidence>[\d+\.]+)%\))?', re.MULTILINE)
-    ev_re = re.compile(r'(?P<team>[\w ]+) EV: (?P<ev>[-\d+\.]+)', re.MULTILINE)
-    odds_re = re.compile(r'(?P<away_team>[\w ]+) \((?P<away_team_odds>-?\d+)\) @ (?P<home_team>[\w ]+) \((?P<home_team_odds>-?\d+)\)', re.MULTILINE)
-    games = {}
-    for match in data_re.finditer(stdout):
-        game_dict = {'away_team': match.group('away_team').strip(),
-                     'home_team': match.group('home_team').strip(),
-                     'away_confidence': match.group('away_confidence'),
-                     'home_confidence': match.group('home_confidence'),
-                     'ou_pick': match.group('ou_pick'),
-                     'ou_value': match.group('ou_value'),
-                     'ou_confidence': match.group('ou_confidence')}
-        for ev_match in ev_re.finditer(stdout):
-            if ev_match.group('team') == game_dict['away_team']:
-                game_dict['away_team_ev'] = ev_match.group('ev')
-            if ev_match.group('team') == game_dict['home_team']:
-                game_dict['home_team_ev'] = ev_match.group('ev')
-        for odds_match in odds_re.finditer(stdout):
-            if odds_match.group('away_team') == game_dict['away_team']:
-                game_dict['away_team_odds'] = odds_match.group('away_team_odds')
-            if odds_match.group('home_team') == game_dict['home_team']:
-                game_dict['home_team_odds'] = odds_match.group('home_team_odds')
+    prediction = re.compile(
+        r'^(?P<winner>[\w ]+) \((?P<confidence>[\d.]+)%\) vs (?P<opponent>[\w ]+)'
+        r'(?:: (?P<ou_pick>OVER|UNDER|PUSH) (?P<ou_value>[\d.]+) \((?P<ou_confidence>[\d.]+)%\))?$',
+        re.MULTILINE,
+    )
+    odds = re.compile(r'^([\w ]+) \(([^)]*)\) @ ([\w ]+) \(([^)]*)\)$', re.MULTILINE)
+    ev = dict(re.findall(r'^([\w ]+) EV: ([-\d.]+)', stdout, re.MULTILINE))
 
-        print(json.dumps(game_dict, sort_keys=True, indent=4))
-        games[f"{game_dict['away_team']}:{game_dict['home_team']}"] = game_dict
+    # The CLI lists the winner first. Only the sportsbook line identifies the venue.
+    matchups = {}
+    for away, away_price, home, home_price in odds.findall(stdout):
+        matchups[frozenset((home, away))] = (away, away_price, home, home_price)
+
+    games = {}
+    for match in prediction.finditer(stdout):
+        winner, opponent = match.group('winner', 'opponent')
+        away, away_price, home, home_price = matchups.get(
+            frozenset((winner, opponent)), (opponent, '', winner, '')
+        )
+        game = {field: match.group(field) for field in ('ou_pick', 'ou_value', 'ou_confidence')}
+        for side, team, price in (('away', away, away_price), ('home', home, home_price)):
+            game[f'{side}_team'] = team
+            game[f'{side}_confidence'] = match.group('confidence') if team == winner else None
+            game[f'{side}_team_ev'] = ev.get(team)
+            game[f'{side}_team_odds'] = price.lstrip('+') if re.fullmatch(r'[+-]?\d+', price) else None
+        games[f'{away}:{home}'] = game
     return games
 
 

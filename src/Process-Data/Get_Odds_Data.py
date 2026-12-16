@@ -14,6 +14,8 @@ from sbrscrape import Scoreboard
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, os.fspath(BASE_DIR))
 
+from src.Utils.odds_tables import select_odds_table
+
 CONFIG_PATH = BASE_DIR / "config.toml"
 DB_PATH = BASE_DIR / "Data" / "OddsData.sqlite"
 MIN_DELAY_SECONDS = 1
@@ -66,6 +68,10 @@ def table_exists(con, table_name):
         (table_name,),
     )
     return cursor.fetchone() is not None
+
+
+def resolve_table(con, season_key):
+    return select_odds_table(con, season_key) or f"odds_{season_key}"
 
 
 def select_current_season(config, today):
@@ -225,7 +231,7 @@ def main(sportsbook="fanduel", backfill=False, season=None, today=None, db_path=
                     print("Season not found in config:", season)
                     return
             for season_key, value in season_items:
-                backfill_season(con, season_key, value, sportsbook, today)
+                backfill_season(con, resolve_table(con, season_key), value, sportsbook, today)
             return
 
         season_key, value, start_date, end_date = select_current_season(config, today)
@@ -233,6 +239,7 @@ def main(sportsbook="fanduel", backfill=False, season=None, today=None, db_path=
             print("No current season found for today:", today)
             return
 
+        season_key = resolve_table(con, season_key)
         fetch_end = min(today, end_date)
         existing_dates = get_existing_dates(con, season_key)
         latest_date = max(existing_dates) if existing_dates else None
