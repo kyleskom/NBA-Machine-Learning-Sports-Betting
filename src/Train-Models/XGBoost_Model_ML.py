@@ -1,5 +1,6 @@
 import argparse
 import sqlite3
+import sys
 from pathlib import Path
 
 import joblib
@@ -11,6 +12,10 @@ from sklearn.metrics import accuracy_score, log_loss
 from sklearn.model_selection import TimeSeriesSplit
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+# Keep the wrapper importable by joblib when training from src/Train-Models.
+sys.path.insert(0, str(BASE_DIR))
+from src.Utils.xgb_calibration import BoosterWrapper
+
 DATASET_DB = BASE_DIR / "Data" / "dataset.sqlite"
 MODEL_DIR = BASE_DIR / "Models" / "XGBoost_Models"
 
@@ -116,18 +121,6 @@ def train_model(X_train, y_train, X_val, y_val, params, num_boost_round):
 def format_param(value, precision=3):
     formatted = f"{value:.{precision}f}" if isinstance(value, float) else str(value)
     return formatted.replace(".", "p")
-
-
-class BoosterWrapper:
-    def __init__(self, booster, num_class):
-        self.booster = booster
-        self.classes_ = np.arange(num_class)
-
-    def fit(self, X, y):
-        return self
-
-    def predict_proba(self, X):
-        return self.booster.predict(xgb.DMatrix(X))
 
 
 def walk_forward_cv_loss(X, y, params, num_boost_round, n_splits):

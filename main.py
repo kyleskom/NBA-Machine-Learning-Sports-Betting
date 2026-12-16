@@ -1,5 +1,9 @@
 import argparse
+import os
 from datetime import datetime, timedelta
+
+# Load the Keras-2 NN models via tf-keras; must precede the tensorflow import.
+os.environ.setdefault("TF_USE_LEGACY_KERAS", "1")
 
 import pandas as pd
 import tensorflow as tf
@@ -7,6 +11,8 @@ from colorama import Fore, Style
 
 from src.DataProviders.SbrOddsProvider import SbrOddsProvider
 from src.Predict import NN_Runner, XGBoost_Runner
+# Shipped calibration pickles reference __main__.BoosterWrapper.
+from src.Utils.xgb_calibration import BoosterWrapper
 from src.Utils.Dictionaries import team_index_current
 from src.Utils.tools import (
     create_todays_games_from_odds,

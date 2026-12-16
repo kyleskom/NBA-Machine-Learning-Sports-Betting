@@ -1,4 +1,5 @@
 import re
+import warnings
 from pathlib import Path
 
 import joblib
@@ -41,7 +42,9 @@ def _load_calibrator(model_path):
         return None
     try:
         return joblib.load(calibration_path)
-    except Exception:
+    except Exception as exc:
+        warnings.warn(f"Using uncalibrated predictions. Failed to load {calibration_path}: {exc}",
+                      RuntimeWarning, stacklevel=2)
         return None
 
 
