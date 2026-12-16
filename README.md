@@ -64,21 +64,21 @@ flask --debug run
 ```
 
 ## Data pipeline and training
+Run the following commands from the repository root.
+
 ```bash
 # Create/update datasets
-cd src/Process-Data
-python -m Get_Data
-python -m Get_Odds_Data
-python -m Create_Games
+python -m src.Process-Data.Get_Data
+python -m src.Process-Data.Get_Odds_Data
+python -m src.Process-Data.Create_Games
 
 # Train models
-cd ../Train-Models
-python -m XGBoost_Model_ML --dataset dataset_2012-27 --trials 100 --splits 5 --calibration sigmoid
-python -m XGBoost_Model_UO --dataset dataset_2012-27 --trials 100 --splits 5 --calibration sigmoid
-python -m NN_Model_ML --dataset dataset_2012-27
-python -m NN_Model_UO --dataset dataset_2012-27
-python -m Logistic_Regression_ML --dataset dataset_2012-27 --trials 50 --splits 5 --calibration sigmoid
-python -m Logistic_Regression_UO --dataset dataset_2012-27 --trials 50 --splits 5 --calibration sigmoid
+python -m src.Train-Models.XGBoost_Model_ML --dataset dataset_2012-27 --trials 100 --splits 5 --calibration sigmoid
+python -m src.Train-Models.XGBoost_Model_UO --dataset dataset_2012-27 --trials 100 --splits 5 --calibration sigmoid
+python -m src.Train-Models.NN_Model_ML --dataset dataset_2012-27
+python -m src.Train-Models.NN_Model_UO --dataset dataset_2012-27
+python -m src.Train-Models.Logistic_Regression_ML --dataset dataset_2012-27 --trials 50 --splits 5 --calibration sigmoid
+python -m src.Train-Models.Logistic_Regression_UO --dataset dataset_2012-27 --trials 50 --splits 5 --calibration sigmoid
 ```
 
 ### Neural network notes
@@ -89,27 +89,23 @@ python -m Logistic_Regression_UO --dataset dataset_2012-27 --trials 50 --splits 
 ### Backfilling missing data
 Get_Data normally fetches only new dates in the current season. To fill missing dates:
 ```bash
-cd src/Process-Data
-python -m Get_Data --backfill
+python -m src.Process-Data.Get_Data --backfill
 ```
 
 To backfill a single season:
 ```bash
-cd src/Process-Data
-python -m Get_Data --backfill --season 2025-26
+python -m src.Process-Data.Get_Data --backfill --season 2025-26
 ```
 
 ### Backfilling odds data
 Get_Odds_Data normally fetches only new dates in the current season. To fill missing odds dates:
 ```bash
-cd src/Process-Data
-python -m Get_Odds_Data --backfill
+python -m src.Process-Data.Get_Odds_Data --backfill
 ```
 
 To backfill a single season:
 ```bash
-cd src/Process-Data
-python -m Get_Odds_Data --backfill --season 2025-26
+python -m src.Process-Data.Get_Odds_Data --backfill --season 2025-26
 ```
 
 ## Contributing
