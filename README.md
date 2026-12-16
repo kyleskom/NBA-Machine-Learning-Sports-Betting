@@ -47,9 +47,11 @@ Optional flags:
 python3 main.py -A -odds=kalshi        # moneyline odds from Kalshi, totals from Kalshi's ladder
 python3 main.py -A -odds=polymarket    # moneyline odds from Polymarket US
 python3 main.py -A -markets            # model win % vs both venues, after taker fees
-python3 main.py -A -odds=kalshi -date 2026-10-28
+python3 main.py -A -odds=kalshi -date YYYY-MM-DD
 ```
-Contract prices are converted to American odds after taker fees (Kalshi 0.07·p·(1−p), Polymarket US 0.0695·p·(1−p)), so EV and Kelly output use the real all-in cost. Both APIs are public; no keys needed.
+Replace `YYYY-MM-DD` with the Eastern game date of an open market. The providers return current quotes only. Closed games have no historical odds lookup. Games without prior stats are skipped. Missing totals or moneylines suppress only the corresponding prediction or price calculation.
+
+American odds include estimated taker fees using Kalshi’s 0.07 coefficient or the Polymarket US market’s fee coefficient (0.0695 fallback). Both APIs are public and require no keys.
 
 The season, stats URL, and schedule file are derived from today's date (schedule auto-downloads from fixturedownload.com). XGBoost uses CUDA when a GPU is present. The NN loader falls back to a Keras 2.14 weight loader on newer TF/Keras (e.g. Colab).
 

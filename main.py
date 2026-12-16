@@ -17,7 +17,6 @@ from src.DataProviders.PredictionMarketProvider import (
 from src.Predict import NN_Runner, XGBoost_Runner
 from src.Utils.snapshots import days_rest
 from src.Utils.features import XGB_ML_FEATURES, select_features
-from src.Utils.Dictionaries import team_index_current
 from src.Utils.tools import (
     create_todays_games_from_odds,
     get_json_data,
@@ -45,6 +44,13 @@ def todays_games_url(d):
             f"{season_start_year(d)}/scores/00_todays_scores.json")
 
 
+def stats_url(game_date):
+    return DATA_URL_TEMPLATE.format(
+        season=season_string(game_date),
+        date_to=(game_date - timedelta(days=1)).strftime("%m%%2F%d%%2F%Y"),
+    )
+
+
 def schedule_path(d):
     """Use Data/nba-<year>-UTC.csv; download it from fixturedownload.com if missing."""
     year = season_start_year(d)
@@ -58,7 +64,24 @@ def schedule_path(d):
     return path
 
 
+def team_name(name):
+    return "LA Clippers" if name == "Los Angeles Clippers" else name
+
+
+def games_with_stats(games, df):
+    available = set(df['TEAM_NAME'].map(team_name))
+    eligible = []
+    for game in games:
+        missing = [team for team in game if team_name(team) not in available]
+        if missing:
+            print(f"Skipping {' vs '.join(game)}. No prior stats for {', '.join(missing)}.")
+        else:
+            eligible.append(game)
+    return eligible
+
+
 def create_todays_games_data(games, df, odds, schedule_df, game_date):
+    teams = df.set_index(df["TEAM_NAME"].map(team_name), verify_integrity=True)
     match_data = []
     todays_games_uo = []
     home_team_odds = []
@@ -66,8 +89,6 @@ def create_todays_games_data(games, df, odds, schedule_df, game_date):
 
     for game in games:
         home_team, away_team = game
-        if home_team not in team_index_current or away_team not in team_index_current:
-            continue
         if odds:
             game_key = f"{home_team}:{away_team}"
             game_odds = odds[game_key]
@@ -81,15 +102,15 @@ def create_todays_games_data(games, df, odds, schedule_df, game_date):
 
         # calculate days rest for both teams
         home_games = schedule_df[
-            (schedule_df['Home Team'] == home_team) | (schedule_df['Away Team'] == home_team)
+            (schedule_df['Home Team'] == team_name(home_team)) | (schedule_df['Away Team'] == team_name(home_team))
         ]
         away_games = schedule_df[
-            (schedule_df['Home Team'] == away_team) | (schedule_df['Away Team'] == away_team)
+            (schedule_df['Home Team'] == team_name(away_team)) | (schedule_df['Away Team'] == team_name(away_team))
         ]
         home_days_off = days_rest(home_games['Date'], game_date)
         away_days_off = days_rest(away_games['Date'], game_date)
-        home_team_series = df.iloc[team_index_current.get(home_team)]
-        away_team_series = df.iloc[team_index_current.get(away_team)]
+        home_team_series = teams.loc[team_name(home_team)]
+        away_team_series = teams.loc[team_name(away_team)]
         stats = pd.concat([
             home_team_series,
             away_team_series.rename(index={col: f"{col}.1" for col in df.columns}),
@@ -109,7 +130,11 @@ def create_todays_games_data(games, df, odds, schedule_df, game_date):
 
 
 def load_schedule(d):
-    return pd.read_csv(schedule_path(d), parse_dates=['Date'], date_format='%d/%m/%Y %H:%M')
+    schedule = pd.read_csv(schedule_path(d), parse_dates=['Date'], date_format='%d/%m/%Y %H:%M')
+    schedule['Date'] = schedule['Date'].dt.tz_localize('UTC').dt.tz_convert('America/New_York')
+    for column in ('Home Team', 'Away Team'):
+        schedule[column] = schedule[column].map(team_name)
+    return schedule
 
 
 def resolve_games(odds, sportsbook, allow_today_fallback=True):
@@ -190,13 +215,13 @@ def main(args):
     if games is None:
         return
 
-    stats_json = get_json_data(DATA_URL_TEMPLATE.format(
-        season=season_string(game_date),
-        date_to=(game_date - timedelta(days=1)).strftime("%m%%2F%d%%2F%Y"),
-    ))
+    stats_json = get_json_data(stats_url(game_date))
     df = to_data_frame(stats_json)
     if df.empty:
         print(Fore.RED + "Could not load team stats from stats.nba.com (blocked or timed out)." + Style.RESET_ALL)
+        return
+    games = games_with_stats(games, df)
+    if not games:
         return
     schedule_df = load_schedule(game_date)
     data, todays_games_uo, frame_ml, home_team_odds, away_team_odds = create_todays_games_data(
@@ -232,7 +257,7 @@ if __name__ == "__main__":
     parser.add_argument('-A', action='store_true', help='Run all Models')
     parser.add_argument('-odds', help='Odds source: kalshi, polymarket (Polymarket US), or a sportsbook (fanduel, draftkings, betmgm, pointsbet, caesars, wynn, bet_rivers_ny)')
     parser.add_argument('-markets', action='store_true', help='Compare model win % against Kalshi and Polymarket US prices')
-    parser.add_argument('-date', help='Game date YYYY-MM-DD in US Eastern time (prediction markets only; default today)')
+    parser.add_argument('-date', help='Filter open prediction markets by Eastern game date YYYY-MM-DD (default today)')
     parser.add_argument('-kc', action='store_true', help='Calculates percentage of bankroll to bet based on model edge')
     args = parser.parse_args()
     main(args)

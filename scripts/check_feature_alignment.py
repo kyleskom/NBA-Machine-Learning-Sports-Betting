@@ -1,6 +1,5 @@
 import argparse
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 import sys
 
@@ -22,6 +21,8 @@ DATASET_DB = BASE_DIR / "Data" / "dataset.sqlite"
 MODEL_DIR = BASE_DIR / "Models"
 
 DROP_COLUMNS_ML = [
+    "index",
+    "index.1",
     "Score",
     "Home-Team-Win",
     "TEAM_NAME",
@@ -34,6 +35,8 @@ DROP_COLUMNS_ML = [
     "OU-Cover",
 ]
 DROP_COLUMNS_UO = [
+    "index",
+    "index.1",
     "Score",
     "Home-Team-Win",
     "TEAM_NAME",
@@ -64,22 +67,29 @@ def load_frame_columns(path):
 
 def load_live_frames():
     sys.path.insert(0, str(BASE_DIR))
-    from main import create_todays_games_data, load_schedule, DATA_URL, TODAYS_GAMES_URL
+    from main import (create_todays_games_data, games_with_stats, load_schedule,
+                      stats_url, today_et, todays_games_url)
+    from src.Utils.features import XGB_UO_FEATURES, select_features
     from src.Utils.tools import get_json_data, to_data_frame, get_todays_games_json, create_todays_games
 
-    stats_json = get_json_data(DATA_URL)
-    df = to_data_frame(stats_json)
-    schedule_df = load_schedule()
-    today = datetime.today()
-    games = create_todays_games(get_todays_games_json(TODAYS_GAMES_URL))
-    data, todays_games_uo, frame_ml, _, _ = create_todays_games_data(
-        games, df, None, schedule_df, today
+    today = today_et()
+    df = to_data_frame(get_json_data(stats_url(today)))
+    if df.empty:
+        raise RuntimeError("No prior-day team stats available.")
+    games = games_with_stats(create_todays_games(get_todays_games_json(todays_games_url(today))), df)
+    if not games:
+        raise RuntimeError("No games with prior stats available.")
+    # The diagnostic needs column names only. Avoid prompting for betting lines.
+    odds = {f"{home}:{away}": {"under_over_odds": None, home: {"money_line_odds": None},
+                              away: {"money_line_odds": None}} for home, away in games}
+    _, todays_games_uo, frame_ml, _, _ = create_todays_games_data(
+        games, df, odds, load_schedule(today), today
     )
     if frame_ml is None or frame_ml.empty:
         raise RuntimeError("No games found to build inference frames.")
     frame_uo = frame_ml.copy()
     frame_uo["OU"] = np.asarray(todays_games_uo, dtype=float)
-    return frame_ml, frame_uo
+    return frame_ml, select_features(frame_uo, XGB_UO_FEATURES)
 
 
 def find_latest_model(pattern):
@@ -123,6 +133,8 @@ def compare_columns(label, train_cols, infer_cols):
     extra = sorted(infer_set - train_set)
     print(f"{label} columns: train={len(train_cols)} infer={len(infer_cols)}")
     print(f"{label} missing: {len(missing)}; extra: {len(extra)}")
+    if not missing and not extra and list(train_cols) != list(infer_cols):
+        print(f"{label} feature order differs from training")
     if missing:
         print(f"{label} missing sample: {', '.join(missing[:20])}")
     if extra:
@@ -131,7 +143,7 @@ def compare_columns(label, train_cols, infer_cols):
 
 def main():
     parser = argparse.ArgumentParser(description="Compare training vs inference feature sizes.")
-    parser.add_argument("--dataset", default="dataset_2012-26_new", help="Dataset table name.")
+    parser.add_argument("--dataset", default="dataset_2012-26", help="Dataset table name.")
     parser.add_argument("--frame-ml", help="CSV path to inference frame_ml.")
     parser.add_argument("--frame-uo", help="CSV path to inference frame_uo.")
     parser.add_argument("--use-live", action="store_true", help="Build inference frames from live data.")

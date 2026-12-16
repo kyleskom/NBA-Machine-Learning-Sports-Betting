@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import toml
 
+from src.Utils.odds_tables import select_odds_table
 from src.Utils.snapshots import calendar_date, snapshot_dates, select_snapshot_date
 
 from src.Utils.Dictionaries import (
@@ -94,19 +95,6 @@ def build_game_features(team_df, home_team, away_team, index_map):
         home_team_series,
         away_team_series.rename(index={col: f"{col}.1" for col in team_df.columns.values}),
     ])
-
-
-def select_odds_table(odds_con, season_key):
-    candidates = [
-        f"odds_{season_key}_new",
-        f"odds_{season_key}",
-        f"{season_key}_new",
-        f"{season_key}",
-    ]
-    for table_name in candidates:
-        if table_exists(odds_con, table_name):
-            return table_name
-    return None
 
 
 def main():

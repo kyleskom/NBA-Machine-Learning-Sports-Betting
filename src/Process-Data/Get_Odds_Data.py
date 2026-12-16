@@ -14,6 +14,8 @@ from sbrscrape import Scoreboard
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, os.fspath(BASE_DIR))
 
+from src.Utils.odds_tables import select_odds_table
+
 CONFIG_PATH = BASE_DIR / "config.toml"
 DB_PATH = BASE_DIR / "Data" / "OddsData.sqlite"
 MIN_DELAY_SECONDS = 1
@@ -69,11 +71,7 @@ def table_exists(con, table_name):
 
 
 def resolve_table(con, season_key):
-    """Write to the table Create_Games reads: an existing odds_<season> table wins."""
-    for name in (f"odds_{season_key}", season_key):
-        if table_exists(con, name):
-            return name
-    return f"odds_{season_key}"
+    return select_odds_table(con, season_key) or f"odds_{season_key}"
 
 
 def select_current_season(config, today):
