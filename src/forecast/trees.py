@@ -51,10 +51,10 @@ def _inputs(x, offset):
     return x, offset
 
 
-def _probability(p):
+def _output(p, regression):
     if p.ndim != 1 or not np.isfinite(p).all():
-        raise ValueError("Invalid tree probabilities")
-    return np.clip(p, 1e-7, 1 - 1e-7)
+        raise ValueError("Invalid tree predictions")
+    return p if regression else np.clip(p, 1e-7, 1 - 1e-7)
 
 
 def _save_forest(model, path):
@@ -90,7 +90,7 @@ def _forest_prediction(path, test, depth):
     return total / len(forest["trees"])
 
 
-def predict_saved(test, offset_test, save):
+def predict_saved(test, offset_test, save, *, regression=False):
     """Reload a local research fit. Supply the original column order and new offsets."""
     test, offset_test = _inputs(test, offset_test)
     path = Path(save) / "model.json"
@@ -103,21 +103,23 @@ def predict_saved(test, offset_test, save):
         if model.num_features() != test.shape[1]:
             raise ValueError("Incompatible saved booster")
         p = model.predict(xgb.DMatrix(test, base_margin=offset_test, nthread=1))
-    elif params["family"] == "extra":
+    elif params["family"] == "extra" and not regression:
         p = expit(offset_test) + params["shrink"] * _forest_prediction(path, test, params["max_depth"])
     else:
         raise ValueError("Unknown tree family")
-    return _probability(p)
+    return _output(p, regression)
 
 
-def predict_variant(train, y, test, offset_train, offset_test, params, save=None):
+def predict_variant(train, y, test, offset_train, offset_test, params, save=None, *, regression=False):
     """Fit on a chronological training fold, predict on its next block and optionally persist."""
     train, offset_train = _inputs(train, offset_train)
     test, offset_test = _inputs(test, offset_test)
     if train.shape[1] != test.shape[1]:
         raise ValueError("Inconsistent feature count")
     y = np.asarray(y, dtype=float)
-    if y.shape != (len(train),) or set(np.unique(y)) != {0, 1}:
+    if y.shape != (len(train),) or not np.isfinite(y).all():
+        raise ValueError("Expected one finite label per training row")
+    if not regression and set(np.unique(y)) != {0, 1}:
         raise ValueError("Training requires binary labels with both classes")
     options = dict(params)
     family = options.pop("family")
@@ -126,10 +128,11 @@ def predict_variant(train, y, test, offset_train, offset_test, params, save=None
 
         data = xgb.DMatrix(train, label=y, base_margin=offset_train, nthread=1)
         rounds = options.pop("num_boost_round")
-        model = xgb.train(dict(options, objective="binary:logistic", tree_method="hist", nthread=1),
+        objective = "reg:squarederror" if regression else "binary:logistic"
+        model = xgb.train(dict(options, objective=objective, tree_method="hist", nthread=1),
                           data, num_boost_round=rounds)
         p = model.predict(xgb.DMatrix(test, base_margin=offset_test, nthread=1))
-    elif family == "extra":
+    elif family == "extra" and not regression:
         from sklearn.ensemble import ExtraTreesRegressor
 
         shrink = options.pop("shrink")
@@ -138,7 +141,7 @@ def predict_variant(train, y, test, offset_train, offset_test, params, save=None
         p = expit(offset_test) + shrink * model.predict(test)
     else:
         raise ValueError("Unknown tree family")
-    p = _probability(p)
+    p = _output(p, regression)
     if save is not None:
         folder = Path(save)
         folder.mkdir(parents=True, exist_ok=True)
@@ -148,7 +151,7 @@ def predict_variant(train, y, test, offset_train, offset_test, params, save=None
         else:
             _save_forest(model, path)
         (folder / "params.json").write_text(json.dumps(params, indent=2, allow_nan=False) + "\n")
-        replay = predict_saved(test, offset_test, folder)
+        replay = predict_saved(test, offset_test, folder, regression=regression)
         if not np.allclose(replay, p, rtol=0, atol=1e-7):
             raise ValueError("Saved tree predictions differ from training run")
     return p

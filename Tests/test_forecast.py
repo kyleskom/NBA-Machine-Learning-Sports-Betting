@@ -49,6 +49,14 @@ class TestForecast(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.quotes([self.game, self.game], ["book"], self.now, [])
 
+    def test_spread_only_from_valid_paired_book(self):
+        spread = dict(home_spread={"book": -2.5}, away_spread={"book": 2.5},
+                      home_spread_odds={"book": -110}, away_spread_odds={"book": -110})
+        self.assertEqual(self.quotes(**spread)[0]["home_handicap"], -2.5)
+        self.assertIsNone(self.quotes(**spread, market_status={"spread": {"book": "suspended"}})[0]["home_handicap"])
+        spread["away_spread_odds"] = {"elsewhere": -110}
+        self.assertIsNone(self.quotes(**spread)[0]["home_handicap"])
+
     def test_rest_detects_unpriced_game_ignores_target_day(self):
         with sqlite3.connect(":memory:") as con:
             dates = set()

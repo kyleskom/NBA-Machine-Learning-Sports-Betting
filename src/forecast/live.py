@@ -82,14 +82,14 @@ def quotes(games, books, now, scheduled):
         if (home, away) in seen:
             raise ValueError("Conflicting sportsbook games")
         seen.add((home, away))
-        prices = forecast_prices(game, now, tip)
+        prices = forecast_prices(game, now, tip, include_spread=True)
         for book in books:
             key = book.strip().lower()
             if key not in prices:
                 continue
-            hp, ap, line = prices[key]
+            hp, ap, line, handicap = prices[key]
             result[book].append(dict(home=home, away=away, home_odds=hp, away_odds=ap,
-                                     fair=no_vig(hp, ap), total=line,
+                                     fair=no_vig(hp, ap), total=line, home_handicap=handicap,
                                      tip=tip.isoformat(), observed=now.isoformat(), book=book))
     if seen or any(tip > now for _, _, tip in scheduled):
         # The provider also returns [] on network errors. Never report an

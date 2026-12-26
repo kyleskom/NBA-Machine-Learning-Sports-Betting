@@ -77,22 +77,24 @@ def _network(tf, train, params):
 
 
 def _score(model, inputs):
-    probabilities = model(inputs, training=False).numpy().reshape(-1).astype(float)
-    if not np.isfinite(probabilities).all():
+    predictions = model(inputs, training=False).numpy().reshape(-1).astype(float)
+    if not np.isfinite(predictions).all():
         raise ValueError("Non-finite neural predictions")
-    return probabilities
+    return predictions
 
 
-def predict_variant(train, y, test, offset_train, offset_test, params, save=None):
-    """Fit on training rows only and return one probability per held-out row.
+def predict_variant(train, y, test, offset_train, offset_test, params, save=None, *, regression=False):
+    """Fit a binary probability or a continuous correction on training rows only.
 
     If save is a directory, write a Keras inference model including normalization
-    and verify reloaded probabilities on the supplied test features.
+    and verify reloaded predictions on the supplied test features.
     """
     x, base = _inputs(train, offset_train)
     held = _inputs(test, offset_test)
     labels = np.asarray(y, dtype=np.float32)
-    if labels.shape not in ((len(x),), (len(x), 1)) or set(np.unique(labels)) != {0., 1.}:
+    if labels.shape not in ((len(x),), (len(x), 1)) or not np.isfinite(labels).all():
+        raise ValueError("Expected one finite label per training row")
+    if not regression and set(np.unique(labels)) != {0., 1.}:
         raise ValueError("Expected one binary label per row and both classes in training")
     if x.shape[1] != held[0].shape[1]:
         raise ValueError("Training and test feature counts differ")
@@ -110,31 +112,35 @@ def predict_variant(train, y, test, offset_train, offset_test, params, save=None
         for _ in range(params["epochs"]):
             with tf.GradientTape() as tape:
                 logits = model(inputs, training=True)
-                loss = tf.reduce_mean(tf.nn.sigmoid_cross_entropy_with_logits(labels=target, logits=logits))
+                errors = (tf.square(target - logits) if regression else
+                          tf.nn.sigmoid_cross_entropy_with_logits(labels=target, logits=logits))
+                loss = tf.reduce_mean(errors)
                 loss += tf.add_n(model.losses)
             gradients = tape.gradient(loss, model.trainable_variables)
             optimizer.apply_gradients(zip(gradients, model.trainable_variables, strict=True))
 
-        inference = tf.keras.Model(model.inputs, tf.keras.layers.Activation("sigmoid")(model.output))
-        probabilities = _score(inference, held)
+        inference = model if regression else tf.keras.Model(
+            model.inputs, tf.keras.layers.Activation("sigmoid")(model.output))
+        predictions = _score(inference, held)
         if save is not None:
             directory = Path(save)
             directory.mkdir(parents=True, exist_ok=True)
             path = directory / "model.keras"
             inference.save(path)
             reloaded = tf.keras.models.load_model(path, compile=False)
-            np.testing.assert_allclose(_score(reloaded, held), probabilities, rtol=1e-6, atol=1e-7)
+            np.testing.assert_allclose(_score(reloaded, held), predictions, rtol=1e-6, atol=1e-7)
             # Pure numeric inference keeps native TensorFlow startup messages
             # out of CLI JSON and avoids initializing a training runtime per slate.
             scale = inference.get_layer("training_scale")
             np.savez(directory / "model.npz", *inference.get_weights(),
                      mean=scale.mean.numpy(), std=np.sqrt(scale.variance.numpy()))
-            np.testing.assert_allclose(predict_saved(*held, directory), probabilities, rtol=1e-6, atol=1e-7)
+            replay = predict_saved(*held, directory, regression=regression)
+            np.testing.assert_allclose(replay, predictions, rtol=1e-6, atol=1e-7)
             (directory / "params.json").write_text(json.dumps(params, indent=2, allow_nan=False) + "\n")
-        return probabilities
+        return predictions
 
 
-def predict_saved(features, offset, save):
+def predict_saved(features, offset, save, *, regression=False):
     """Evaluate the exported tanh layers and the linear logit correction."""
     x, base = _inputs(features, offset)
     with np.load(Path(save) / "model.npz", allow_pickle=False) as weights:
@@ -144,4 +150,5 @@ def predict_saved(features, offset, save):
             hidden = hidden @ weights[f"arr_{i}"] + weights[f"arr_{i+1}"]
             if i < last:
                 hidden = np.tanh(hidden)
-    return expit(base + hidden).ravel().astype(float)
+    scores = base + hidden
+    return (scores if regression else expit(scores)).ravel().astype(float)

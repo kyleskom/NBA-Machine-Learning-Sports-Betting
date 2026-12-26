@@ -41,7 +41,7 @@ def attach(rows, path=DB_PATH):
         frame = pd.read_sql_query(f"SELECT * FROM {TABLE}", db)
     if not ((frame.published <= frame.cutoff) & (frame.cutoff < frame.tip)).all():
         raise ValueError("Invalid pregame injury cutoff")
-    return rows.merge(frame[KEY + COLUMNS], on=KEY, validate="one_to_one", how="inner")
+    return rows.merge(frame[KEY + COLUMNS + ["cutoff", "tip"]], on=KEY, validate="one_to_one", how="inner")
 
 
 def inputs(frame, reports, *, totals=True, base=None):
@@ -54,7 +54,7 @@ def inputs(frame, reports, *, totals=True, base=None):
 def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE, families=(), base=None):
     """Score eligible games as one batch per model. Keep one standard fallback per game."""
     if families:
-        from . import player_models
+        from . import margins, player_models
         bundle_path = bundle_path.parent / "players" / "models.json"
     if not bundle_path.is_file():
         raise ValueError("Train first with python -m src.forecast.train --injuries" +
@@ -95,10 +95,24 @@ def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE, families
                 return predict(x, bundle["moneyline" if task == "moneyline" else "totals"])
 
             over = dict(zip(priced, score(features.loc[priced], "total"), strict=True)) if priced else {}
+            margin = {}
+            if families and "margin" in bundle["models"][family]:
+                estimates = margins.predict(features, family, bundle, bundle_path.parent)
+                margin = dict(zip(covered, estimates, strict=True))
             prefix = f"injuries-{family}-" if families else "injuries-v1-"
             for i, prob in zip(covered, score(features, "moneyline"), strict=True):
                 info, row = audit.iloc[i], rows[i]
-                output[i].append(dict(row, model=prefix + bundle["data_sha256"][:12],
+                details = {}
+                if i in margin:
+                    details["home_margin"] = float(margin[i])
+                    if row.get("home_handicap") is not None:
+                        details.update(margins.cover(margin[i], row["home_handicap"], family, bundle))
+                    spec = bundle["models"][family]["moneyline"]
+                    details["ensemble_size"] = len(spec["seeds"])
+                    details["calibrated_through"] = spec["calibration"]["through"]
+                    details["movement_books"] = {name: int(features.at[i, name + "_books"])
+                                                  for name in player_models.MOVEMENT if not name.endswith("_books")}
+                output[i].append(dict(row, **details, model=prefix + bundle["data_sha256"][:12],
                     injury_status="applied", injury_published=info.published,
                     injury_received=info.fetched, injury_players_matched=int(info.matched),
                     injury_digest=info.digest, home_probability=float(prob),

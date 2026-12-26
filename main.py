@@ -62,6 +62,12 @@ def main(args):
             color = Fore.GREEN if prob >= .5 else Fore.CYAN
             print(f"  {color}{row[side]} {prob:.1%}{Style.RESET_ALL}  {odds:+g}  "
                   f"Estimated EV per $100 {expected_value(prob, odds):+.2f}")
+        if "home_margin" in row:
+            print(f"  {row['ensemble_size']} models · calibrated through {row['calibrated_through']}"
+                  f" · projected home margin {row['home_margin']:+.2f} points")
+            if "home_cover" in row:
+                print(f"  Home {row['home_handicap']:+g} cover {row['home_cover']:.1%}"
+                      f" · away cover {row['away_cover']:.1%} · push {row['push']:.1%}")
         if row["total"] is not None:
             print(f"  Over {row['total']:g} excluding pushes: {row['over_probability']:.1%}")
         print(f"  Real money: PASS  |  Paper simulation: {row['paper_side']}")

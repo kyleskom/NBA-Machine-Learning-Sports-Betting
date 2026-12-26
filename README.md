@@ -116,15 +116,18 @@ Historical training uses the 4:30 pm Eastern publication slot with a 4:45 pm cut
 
 ### Compare XGBoost and neural forecasts with player data
 
-After the injury setup above, use Python 3.11 and the full dependencies. The comparison runs offline and prints the results of all three feature sets for each model and market.
+After the injury setup above, use Python 3.11 and the full dependencies. The offline comparison trains five-member probability and point-margin ensembles for each family. It prints results for team, player, injury and impact features, then compares averaging and calibration on matching games.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m src.forecast.train --injuries --compare
-cat Models/candidates/injuries/players/neural-seeds.csv
+cat Models/candidates/injuries/players/ensemble-stability.csv
+cat Models/candidates/injuries/players/margin-evaluation.csv
 ```
 
-The `players/` directory also contains `evaluation.csv` by season, `predictions.csv` with individual decisions and returns, and `models.json` with the selected settings, input order and training cutoff. The fitted weights stay local. [Read the matched results and limitations](docs/PLAYER_ACCURACY.md#player-and-injury-model-comparison).
+The `players/` directory also contains `evaluation.csv` by season, `predictions.csv` with individual decisions and returns, `score-audit.csv` with label corrections, `movement.csv` with price coverage, and `models.json` with input order, calibration and training cutoffs. The trained weights stay local. [Read the results and limitations](docs/PLAYER_ACCURACY.md#ensemble-and-margin-backtest).
+
+Use the [built-in collector and movement replay](docs/CAPTURE.md) to inspect changes between observed pregame quotes from the same book. The comparison excludes movement inputs that did not vary before each training cutoff. No scheduler starts automatically.
 
 After refreshing player logs and injury reports, run either model or compare both at one price snapshot.
 
@@ -135,7 +138,7 @@ python main.py --injuries -A -odds=fanduel --json
 python main.py --injuries -A  # enter prices manually
 ```
 
-Covered games receive a separate forecast per requested family. An uncovered game returns one standard forecast and a reason. Use `--injuries` alone for the logistic model. Without `--injuries`, the existing team-only flags retain their original behavior.
+With a newly trained bundle, covered games receive calibrated probabilities and the projected home margin in points for each requested family. When a valid paired spread is available at that book, the CLI also shows home cover, away cover and push probabilities. An uncovered game returns one standard forecast and a reason. Use `--injuries` alone for the logistic model. Without `--injuries`, the existing team-only flags retain their original behavior.
 
 ### Inspect both forecasts offline
 

@@ -1,5 +1,42 @@
 # Player forecasting experiments
 
+## Ensemble and margin backtest
+
+**Neither family demonstrated consistent profitability.** The calibrated forecasts produced no moneyline signals at the existing 2% minimum expected return. The neural model selected using historical returns made a small gain that disappeared after removing one winner. The XGBoost alternative lost money in both test periods.
+
+Run the [local comparison](../README.md#compare-xgboost-and-neural-forecasts-with-player-data) after preparing player history and official injury reports. The test set contains 975 games from 2025–26 and 69 from December 2026. These games were examined in previous experiments. The simulated returns use historical moneylines with unverified availability at decision time. The comparison reconciled five score or margin discrepancies against verified NBA logs in memory. One over/under classification changed. The earlier results below describe the original experiment.
+
+### Moneyline results on 1,044 games
+
+| Family | Version | Accuracy | Log loss | Bets | Net units | Units with +400 cap |
+|---|---|---:|---:|---:|---:|---:|
+| XGBoost | Single model with impact | 70.88% | 0.561757 | 0 | 0 | 0 |
+| XGBoost | Five models averaged | 70.88% | 0.561720 | 0 | 0 | 0 |
+| XGBoost | Calibrated average | 70.69% | 0.561756 | 0 | 0 | 0 |
+| XGBoost | Selected by prior returns | 70.69% | 0.566708 | 399 | −53.36 | −65.76 |
+| Neural | Single model with impact | 71.07% | 0.561760 | 13 | +3.30 | −5.00 |
+| Neural | Five models averaged | 70.88% | 0.561922 | 0 | 0 | 0 |
+| Neural | Calibrated average | 70.79% | 0.561945 | 0 | 0 | 0 |
+| Neural | Selected by prior returns | 71.26% | 0.562704 | 37 | +2.07 | −0.43 |
+
+The comparison uses a one-unit stake per qualifying moneyline. The trial labeled `return_trial` is an offline diagnostic. For each family it ranks the 2024–25 five-member averages by the lower endpoint of a date-resampled 95% ROI interval after a +400 cap and 1% reduction in winning profits. It requires 25 bets and at least 10 active dates. All qualifying lower endpoints were negative. The highest-ranked settings were `xgb-8` and `nn-n32x12`. We calibrated these alternatives on earlier predictions and graded both uncapped and capped returns. The CLI uses the probability-selected `xgb-3` and `nn-n24x8` ensembles.
+
+All 37 neural trial bets came from the first test period. Its 12 wins returned +5.59% ROI, with a 95% interval from −43.66% to +61.20%. Removing the largest win left −2.33 units. With the +400 cap and payout reduction, 29 bets lost 0.62 units. Omitting each ensemble member in turn and recalibrating yielded uncapped returns from −8.86 to +9.13 units. The corresponding XGBoost runs all lost money. These tests measure sensitivity on the same games and provide no independent new sample.
+
+### What the models use
+
+- **Player impact.** Regress estimated points per 100 possessions on player minutes across both teams, with regularization, a three-year history and a 270-day half-life. Weekly fits use games through the previous Sunday. Earlier daily rotations project the scoring and defensive contributions of each team. Moneylines and margins use team differences. Totals use sums. Whole-game minutes cannot resolve individual lineup stints.
+- **Movement.** Compare the earliest qualifying quote with the most recent valid pregame quote for the same book, game, scheduled tip and market. Take medians across books separately for moneyline probability, home handicap and total. Book counts distinguish unchanged quotes from missing observations. No covered game had usable paired observations at the historical cutoff. The models excluded those constant columns. Untimed open/close summaries cannot establish when an offer was actionable.
+- **Averaging and calibration.** Each classification ensemble averages five probabilities, beginning with seed 42 for XGBoost or 417 for Keras. A regularized logistic model adjusts the intercept and slope of the average log odds toward observed outcomes. The penalty of 500 shrinks the adjustment toward identity. The initial calibration uses 2024–25 forecasts fitted on 2023–24. The 2024–25 season also informed hyperparameter selection. Each subsequent test season only uses calibration examples from earlier seasons. Calibration slightly worsened moneyline log loss in both families. The calibrated totals forecasts qualified for no bets among 69 games with actual payout pairs.
+- **Direct margin.** Five regressors learn home minus away points using squared error, with a starting estimate of 12 times the inverse normal CDF of the no-vig home probability. Earlier out-of-fold errors estimate cover and push probabilities. No future residuals enter a spread decision.
+
+| Margin model | Mean absolute error | RMSE | Correct side of archived spread |
+|---|---:|---:|---:|
+| XGBoost | 10.820 points | 13.885 | 50.14% |
+| Neural | 10.820 points | 13.880 | 49.95% |
+
+The archived spread had a mean absolute error of 10.777 points. We graded direction on 1,039 non-push lines. None of the games had a verified contemporaneous spread with both payout prices and a matching moneyline, so spread ROI is unknown. The models and paper controls remain experimental.
+
 ## Player and injury model comparison
 
 **The full neural model made a simulated profit in one run, but changing the training seed reversed the result.** Both model families remain experimental. The [training and prediction commands](../README.md#compare-xgboost-and-neural-forecasts-with-player-data) use the standard local player database.
