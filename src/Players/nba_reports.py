@@ -8,6 +8,7 @@ from .http import FeedError, get_bytes, get_json_with_metadata
 from .identity import TEAM_NAMES, team_id
 
 EASTERN = ZoneInfo("America/New_York")
+PDF_PARSER_VERSION = "nba_official_pdf_v3"
 PDF_URL = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{:%Y-%m-%d_%I_%M%p}.pdf"
 LINEUP_URL = "https://stats.nba.com/js/data/leaders/00_daily_lineups_{:%Y%m%d}.json"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -18,6 +19,7 @@ PLAYER = re.compile(r"(?P<last>.+),\s*(?P<first>[^,]+?)\s+"
                     r"(?P<status>Out|Doubtful|Questionable|Probable|Available)\b", re.I)
 REPORT_TIME = re.compile(r"Injury\s*Report:\s*(\d+/\d+/\d{2}\s+\d+:\d+\s*[AP]M)")
 LIMIT = re.compile(r"\b(\d{1,2})[- ]minutes?\s+(?:limit|restriction|cap)\b", re.I)
+SECOND_INJURY = re.compile(r"(?:Strain|Sprain),\s*(?:Left|Right)\s*(?:Ankle|Knee)\s+(?:Strain|Sprain)", re.I)
 
 
 def utc_now():
@@ -30,7 +32,8 @@ def _parse_official_injury_text(text, game_date):
     day = team = None
     complete, records = set(), []
     reason_prefix = ""
-    for raw in text.splitlines():
+    lines = text.splitlines()
+    for i, raw in enumerate(lines):
         line = " ".join(raw.split())
         if not line or line.startswith(("Injury Report:", "Page ", "Game Date")):
             continue
@@ -59,7 +62,18 @@ def _parse_official_injury_text(text, game_date):
         if not player:
             # Wrapped reasons straddle the player line in the official PDF.
             if "," in line:
-                raise ValueError("Unrecognized NBA injury row")
+                # Two diagnoses can wrap around a single player (Dec 2026).
+                # Only join the immediately adjacent, aligned Reason cells
+                # when the intervening player line ended before that column.
+                prefix = lines[i - 2] if i >= 2 else ""
+                column = len(raw) - len(raw.lstrip())
+                if not (SECOND_INJURY.fullmatch(line) and records and records[-1]["team_id"] == team
+                        and prefix.lstrip().startswith("Injury/Illness")
+                        and records[-1]["reason"] == " ".join(prefix.split())
+                        and len(prefix) - len(prefix.lstrip()) == column
+                        and 0 < len(lines[i - 1].rstrip()) < column
+                        and PLAYER.search(lines[i - 1])):
+                    raise ValueError("Unrecognized NBA injury row")
             if line and records and records[-1]["team_id"] == team:
                 records[-1]["reason"] = (records[-1]["reason"] + " " + line).strip()
             continue
@@ -139,7 +153,7 @@ def official_injury_snapshot(game_date, report_at=None):
         payload = parse_pdf(content, game_date)
         if payload is not None:
             payload["_artifact"] = {"source_url": url, "content": content,
-                                    "parser_version": "nba_official_pdf_v2"}
+                                    "parser_version": PDF_PARSER_VERSION}
             return payload, fetched
     raise FeedError("No official NBA injury report for this slate in the requested slots")
 

@@ -81,6 +81,23 @@ class Availability(unittest.TestCase):
             self.assertEqual(parsed["records"], records)
             self.assertEqual(parsed["published_at"].timestamp(), datetime.fromisoformat(BEFORE).timestamp())
 
+    def test_two_diagnoses_must_align_in_the_reason_column(self):
+        pad = " " * 72
+        start = ("12/25/2026 06:00 (ET) MIA@BOS Miami Heat NOT YET SUBMITTED\n"
+                 + pad + "Injury/Illness- Right Hamstring\nBoston Celtics Player, Alex Questionable\n")
+        for suffix in ("Strain,Left Ankle Sprain", "Strain, LeftAnkle  Sprain"):
+            text = start + pad + suffix + "\nReserve, Tim Out Illness"
+            rows, complete = _parse_official_injury_text(text, DAY)
+            self.assertEqual(complete, [BOS])
+            self.assertEqual([r["player_name"] for r in rows], ["Alex Player", "Tim Reserve"])
+            self.assertEqual(rows[0]["reason"], "Injury/Illness- Right Hamstring " + " ".join(suffix.split()))
+            self.assertEqual(rows[1]["reason"], "Illness")
+        for tail in ("Strain, Left Ankle Sprain", pad + "Unknown, Player",
+                     pad + "Strain, Left Ankle Sprain Mystery", "Soreness\n" + pad + "Strain, Left Ankle Sprain",
+                     "Miami Heat " + pad + "Strain, Left Ankle Sprain"):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, "Unrecognized NBA injury row"):
+                _parse_official_injury_text(start + tail, DAY)
+
     def test_live_and_research_distinguish_receipt_publication_and_effective_time(self):
         player = dict(team="BOS", player_id="nba:1", status="Questionable")
         self.save([player], complete_teams=[BOS])

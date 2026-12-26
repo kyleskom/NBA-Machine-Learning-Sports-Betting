@@ -85,6 +85,8 @@ The builder matches teams by canonical name and uses a strictly earlier snapshot
 
 ## Local player and model research
 
+The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.
+
 The [player and schedule study](docs/MONEYLINE_STUDY.md) compares neural networks, XGBoost, ExtraTrees, logistic regression and blends across expanding seasons. It includes the NBA player backfill, two offline feature heat maps, simulated returns and limits on historical prices. Follow the [reproduction steps](docs/MONEYLINE_STUDY.md#reproduce-locally) with the full Python dependencies. This is a separate research pipeline. The CLI forecast and paper policy are unchanged.
 
 ## Optional team-only models
