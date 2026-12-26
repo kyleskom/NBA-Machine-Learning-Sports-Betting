@@ -20,6 +20,8 @@ The local Flask server is for development. Deploy `Flask.app:app` with a product
 
 Books and coverage depend on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
 
+When the provider supplies a price timestamp, the live forecast rejects future timestamps and quotes older than five minutes. Without that timestamp the quote age is unknown. Suspended moneylines are skipped. A suspended total leaves the moneyline forecast available. Manual prompts go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
+
 ## Evaluation
 
 [Full report](Models/evaluation.json) · [Forecast coefficients and input fingerprint](Models/forecast.json)
