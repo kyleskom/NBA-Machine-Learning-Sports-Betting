@@ -1,5 +1,7 @@
 # NBA market comparison
 
+The [follow-up study](lineup-study/README.md) separates changes in model input width from the effect of the lineup values. It also tests adjusted injury and rotation features and reports the full development search.
+
 **More lineup history reduced simulated moneyline profit for both models.** On the same 1,149 games the XGBoost market-error model went from +28.65 to −14.90 units and the neural network from +1.95 to −17.05. No live models, stakes or selection rules changed. These are exploratory results on seasons examined repeatedly. The historical prices lack verified quote times.
 
 ## Reproduce the study offline

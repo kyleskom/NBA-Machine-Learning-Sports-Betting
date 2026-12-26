@@ -181,6 +181,13 @@ cat Data/Backtests/market-replay/stability.csv
 
 See the [archive and backtest guide](docs/MARKET_STUDY.md) to recover NBA rotations, inspect the play-by-play audit, replay price changes, and compare the forecasts against the market. After the injury setup, omit `--frozen` to regenerate features from local archives. Groups with no training coverage drop out of fitting.
 
+The [lineup study](docs/lineup-study/README.md) explains the changed bets and compares 112 configurations with the same pregame prices. Run the offline search and view the season-by-season profit heatmap with the full dependencies.
+
+```bash
+python -m src.forecast.lineup_study
+python scripts/lineup_report.py --show
+```
+
 ## Local player and model research
 
 The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.
