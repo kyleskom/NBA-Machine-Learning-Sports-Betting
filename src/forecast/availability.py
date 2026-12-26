@@ -235,8 +235,8 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                 if team in actual:
                     rotations.append(dict(Date=day, team=team, **minute_errors(actual[team], before, after)))
                 for record in known:
-                    observed = actual[team].get(record["pid"], 0.) if team in actual else np.nan
-                    player_rows.append(dict(**record, Date=day, actual=observed))
+                    actual_minutes = actual[team].get(record["pid"], 0.) if team in actual else np.nan
+                    player_rows.append(dict(**record, Date=day, actual=actual_minutes))
     columns = COLUMNS + [c + "_sum" for c in COLUMNS]
     features = pd.DataFrame.from_dict(vectors, orient="index", columns=columns)
     return features, pd.DataFrame(audit), pd.DataFrame(rotations), pd.DataFrame(player_rows)

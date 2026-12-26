@@ -112,6 +112,32 @@ The collector reads official NBA injury PDFs and saves the daily lineup feed sep
 
 Historical training uses the 4:30 pm Eastern publication slot with a 4:45 pm cutoff. Live predictions require publication and local receipt by the price observation, a report no older than 60 minutes, at least 30 minutes until tip, entries for both teams and usable earlier rotations. Live report times may differ from the training window. Unmatched players receive no adjustment. If coverage fails, the command labels the standard model and gives the reason in `injury_status`. An absent candidate bundle requires training first. Historical pricing time is unverified and improved game forecast accuracy is uncertain. Real-money output stays at PASS.
 
+### Inspect both forecasts offline
+
+With the pregame and injury tables prepared, run these from the repository root in the Python 3.11 environment with `requirements.txt` installed. No sportsbook feed or paper ledger is needed.
+
+```bash
+python -m unittest discover -s Tests -q
+python -m src.forecast.train
+python -m src.forecast.train --injuries
+python - <<'PY'
+import pandas as pd
+for path in ["Data/Backtests/forecast", "Models/candidates/injuries"]:
+    games = pd.read_csv(f"{path}/predictions.csv")
+    bets = games[games.side != "pass"]
+    print(f"{path} — {len(games)} games, {len(bets)} paper bets, {bets.units.sum():+.2f} units")
+    print(bets[["Date", "Away", "Home", "home_probability", "side", "units"]].tail().to_string(index=False))
+PY
+```
+
+The two samples differ in coverage. Use the paired report below to compare model changes on matching games. It reads the standard player database explicitly. The heat map combines those results with the player history study.
+
+```bash
+python scripts/player_accuracy.py
+python scripts/report_accuracy.py --reports Data/player_observations.sqlite
+python scripts/accuracy_heatmap.py
+```
+
 ## Local player and model research
 
 The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.

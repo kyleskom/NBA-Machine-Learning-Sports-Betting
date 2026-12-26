@@ -77,6 +77,22 @@ class TestReplay(unittest.TestCase):
         self.assertGreater(revised.baseline_error.sum(), 0)
         self.assertTrue((roster.groupby("team").adjusted.sum().round(6) == 240).all())
 
+    def test_minutes_do_not_replace_the_next_slates_decision_time(self):
+        self.save()
+        day = self.day + timedelta(days=1)
+        payload = self.payload()
+        payload.update(game_date=str(day), published_at=f"{day}T16:30:02-05:00")
+        import_report(self.db, payload, "injuries", "nba_official_pdf", "2026-12-25T22:00:00Z")
+        self.rows.loc[48] = [str(day), "BOS", "NYK"]
+        self.schedule.loc[48] = [str(day), "BOS", "NYK", pd.Timestamp("2025-11-16T00:00:00Z")]
+        extra, audit, _, known = self.build()
+        self.assertEqual(extra.index.tolist(), [47, 48])
+        self.assertEqual(audit.status.tolist(), ["eligible", "eligible"])
+        self.assertEqual(audit.cutoff.iloc[1], "2025-11-15T21:45:00.000000+00:00")
+        self.assertEqual(known.groupby("Date").actual.count().to_dict(),
+                         {str(self.day): 16, str(day): 0})
+        self.assertTrue((known.actual.dropna() == 30.).all())
+
     def test_early_and_ambiguous_tips_and_missing_reports(self):
         self.save()
         early = self.schedule.assign(tip=pd.Timestamp("2025-11-14T22:14:59Z"))
