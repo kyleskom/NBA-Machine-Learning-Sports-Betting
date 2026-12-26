@@ -20,11 +20,13 @@ PERIODS = {"earlier": study.EARLY, "development": study.DEV, "later": study.TEST
 
 
 def comparisons(rows, predictions):
+    fields = KEY + ["ML_Home", "ML_Away", "Win_Margin"]
+    rows = rows[fields + ["Home-Team-Win"]]
     years = study.years_for(rows)
     summaries, tickets, grid = [], [], []
     adaptive, choices = study.adaptive(rows, predictions)
-    candidates = predictions.drop(columns=predictions.filter(regex="^(Drop|Without) ").columns).copy()
-    candidates["Adaptive"] = adaptive
+    candidates = predictions.loc[:, ~predictions.columns.str.startswith(("Drop ", "Without "))]
+    candidates = candidates.assign(Adaptive=adaptive)
     for name, p in candidates.items():
         valid = p.notna()
         cap = np.inf if name in ("No vig", "Control") else 4
@@ -37,14 +39,14 @@ def comparisons(rows, predictions):
                 selected = ledger.loc[sample.index]
                 stats = study.summary(sample, selected, 5000 if label == period else 0)
                 scores = metrics(sample["Home-Team-Win"], selected.probability)
-                summaries.append(dict(model=name, period=label, **scores, **{k:v for k,v in stats.items() if k!="games"}))
+                summaries.append(dict(model=name, period=label, **(scores | stats)))
             if period == "development" and name != "Adaptive":
                 dev = rows[years.isin(seasons)]
                 for threshold in (.02, .05):
                     for limit in (4, np.inf):
                         result = study.policy(dev, p.loc[dev.index], threshold, limit)
                         grid.append(dict(model=name, threshold=threshold, cap=limit, **study.summary(dev, result)))
-        tickets.append(ledger.assign(model=name).join(rows[KEY + ["ML_Home", "ML_Away", "Win_Margin"]]))
+        tickets.append(ledger.assign(model=name).join(rows[fields]))
     return pd.DataFrame(summaries), pd.concat(tickets), pd.DataFrame(grid), choices
 
 
@@ -120,14 +122,15 @@ def render(effects, summaries, draws):
 
 def save_models(rows, x, groups, predictions, out):
     sets = study.model_sets(groups)
+    variants = {"Compact": study.compact_columns(groups), "Situation / 500": sets["Situation"],
+                "Combined / 500": sets["Combined"]}
     for year in study.TEST:
         past, test = split(rows, year)
-        variants = {"Compact": study.compact_columns(groups), "Situation / 500": sets["Situation"],
-                    "Combined / 500": sets["Combined"]}
+        train, labels, held = x[past], rows.loc[past, "Home-Team-Win"], x[test]
         models = {}
         for name, cols in variants.items():
-            model = _fit(x[past], rows["Home-Team-Win"][past], "moneyline", 500, cols)
-            np.testing.assert_allclose(_predict(x[test], model), predictions.loc[x[test].index, name], atol=1e-9)
+            model = _fit(train, labels, "moneyline", 500, cols)
+            np.testing.assert_allclose(_predict(held, model), predictions.loc[held.index, name], atol=1e-9)
             models[name] = model
         payload = dict(year=year, through=rows.Date[past].max(), models=models,
                        blend="equal mean of the three home probabilities", research_only=True)
@@ -136,11 +139,10 @@ def save_models(rows, x, groups, predictions, out):
 
 def export(rows, x, groups, audit, predictions, out, draws):
     out.mkdir(parents=True, exist_ok=True)
-    dev_test = study.years_for(rows).isin(study.DEV + study.TEST)
-    view = rows.loc[predictions.index]
-    summaries, tickets, grid, choices = comparisons(view, predictions)
+    dev_test = rows[study.years_for(rows).isin(study.DEV + study.TEST)]
+    summaries, tickets, grid, choices = comparisons(rows.loc[predictions.index], predictions)
     study.stress_test(tickets[tickets.model == "Blend"]).to_csv(out / "blend-stress.csv", index=False)
-    effects = sensitivity(rows[dev_test], predictions.loc[rows[dev_test].index], draws)
+    effects = sensitivity(dev_test, predictions.loc[dev_test.index], draws)
     save_models(rows, x, groups, predictions, out)
     for filename, contents in [("models", summaries), ("decisions", tickets), ("development-grid", grid),
                               ("feature-effects", effects), ("score-audit", audit), ("adaptive", choices)]:

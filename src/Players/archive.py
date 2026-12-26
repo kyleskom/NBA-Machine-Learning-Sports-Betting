@@ -39,20 +39,13 @@ def recover(con, day):
         return {"status": "cached"}
     outside_slot = False
     for url in urls:
-        try:
-            content, _ = nba.get_bytes(url, headers=nba.HEADERS, attempts=1, timeout=12)
-        except nba.FeedError as exc:
-            if getattr(getattr(exc.__cause__, "response", None), "status_code", None) in (403, 404):
-                continue
-            raise
-        fetched = nba.utc_now()
-        payload = nba.parse_pdf(content, day.isoformat())
-        if not payload:
+        snapshot = nba.fetch_injury_pdf(url, day.isoformat(), timeout=12)
+        if snapshot is None:
             continue
+        payload, fetched = snapshot
         if not slot <= payload["published_at"] < slot + timedelta(minutes=15):
             outside_slot = True
             continue
-        payload["_artifact"] = dict(source_url=url, content=content, parser_version=nba.PDF_PARSER_VERSION)
         saved = import_report(con, payload, "injuries", "nba_official_pdf", fetched)
         return dict(status="saved", records=len(saved["records"]), published=timestamp(payload["published_at"]))
     if outside_slot:

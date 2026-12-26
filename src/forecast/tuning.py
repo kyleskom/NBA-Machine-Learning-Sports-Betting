@@ -5,11 +5,11 @@ import json
 import numpy as np
 import pandas as pd
 from scipy.special import expit
-from scipy.optimize import minimize
 
 from . import study
 from .train import metrics, split
 from .features import market_probability
+from .model import fit_ridge, predict_ridge
 
 # Price cap and threshold frozen before the later comparison. No tuning against
 # the limited number of games with observed over/under payout prices.
@@ -17,25 +17,11 @@ EDGE, CAP = .02, 4.
 
 
 def ridge(train, y, test, offset_train, offset_test, params, save=None):
-    """L2-penalized correction to a fixed logit, including the intercept."""
-    mean, scale = train.mean(0), train.std(0)
-    scale[scale < 1e-8] = 1
-    def transform(values):
-        return np.column_stack([np.ones(len(values)), (values - mean) / scale])
-    a = transform(train)
-    penalty = params["penalty"]
-    def objective(weights):
-        z = offset_train + a @ weights
-        loss = (np.logaddexp(0, z) - y * z).sum() + penalty * (weights @ weights) / 2
-        return loss, a.T @ (expit(z) - y) + penalty * weights
-    result = minimize(objective, np.zeros(a.shape[1]), jac=True, method="L-BFGS-B")
-    if not result.success:
-        raise ValueError(result.message)
+    model = fit_ridge(train, y, offset_train, params["penalty"])
     if save:
         save.mkdir(exist_ok=True, parents=True)
-        (save / "model.json").write_text(json.dumps(dict(mean=mean.tolist(), scale=scale.tolist(),
-                                                        weights=result.x.tolist()), allow_nan=False))
-    return expit(offset_test + transform(test) @ result.x)
+        (save / "model.json").write_text(json.dumps(model, allow_nan=False))
+    return predict_ridge(test, offset_test, model)
 
 
 def variants():
@@ -71,9 +57,9 @@ def predict_fold(rows, features, labels, offsets, eligible, year, params, estima
     return pd.Series(values, index=features.index[future])
 
 
-def tickets(rows, p, task):
+def tickets(rows, p, task, cap=CAP):
     if task == "moneyline":
-        return study.policy(rows, p, EDGE, CAP)
+        return study.policy(rows, p, EDGE, cap)
     # Model output is conditional on a non-push. Only score binary decisions on
     # settled non-push rows with both real, internally consistent payout prices.
     valid = np.array([np.isfinite(market_probability(a, b)) for a, b in
@@ -84,17 +70,20 @@ def tickets(rows, p, task):
     marked["Home-Team-Win"] = (marked.Score > marked.OU).astype(int)
     if marked.empty:
         return pd.DataFrame()
-    ledger = study.policy(marked, p.loc[marked.index], EDGE, CAP)
+    ledger = study.policy(marked, p.loc[marked.index], EDGE, cap)
     ledger["pick"] = ledger.pick.replace({"home": "over", "away": "under"})
     return ledger
 
 
+def probability_scores(actual, p):
+    bins = pd.cut(p, np.linspace(0, 1, 11), include_lowest=True)
+    error = (p - actual).groupby(bins, observed=True).sum().abs().sum() / len(p)
+    return dict(**metrics(actual, p), calibration_error=float(error))
+
+
 def evaluate(rows, y, p, task, draws=0):
     fold = rows.loc[p.index]
-    actual = y.loc[p.index]
-    results = metrics(actual, p)
-    bins = pd.cut(p, np.linspace(0, 1, 11), include_lowest=True)
-    results["calibration_error"] = float((p - actual).groupby(bins, observed=True).sum().abs().sum() / len(p))
+    results = probability_scores(y.loc[p.index], p)
     ledger = tickets(fold, p, task)
     results["priced_games"] = len(ledger)
     if len(ledger):
@@ -106,13 +95,12 @@ def evaluate(rows, y, p, task, draws=0):
 
 def select(table, task, market_loss):
     """Rank strictly on development folds. No payout-based totals selection."""
-    candidates = table.copy()
     if task == "moneyline":
-        stable = candidates[(candidates.bets >= 100) & (candidates.log_loss <= market_loss + .002)]
+        stable = table[(table.bets >= 100) & (table.log_loss <= market_loss + .002)]
         if len(stable):
             return stable.sort_values(["excluding_best_year", "log_loss", "key"],
                                       ascending=[False, True, True]).iloc[0]["key"]
-    return candidates.sort_values(["log_loss", "key"]).iloc[0]["key"]
+    return table.sort_values(["log_loss", "key"]).iloc[0]["key"]
 
 
 def search(rows, x, features, task, out, configs=None):
@@ -125,7 +113,7 @@ def search(rows, x, features, task, out, configs=None):
     candidates = list(variants() if configs is None else configs)
     if len({v[1] for v in candidates}) != len(candidates):
         raise ValueError("Duplicate model key")
-    table, annual, selected = [], [], {}
+    table, annual = [], []
     val = rows.index[eligible & study.years_for(rows).isin(study.DEV)]
     baseline = metrics(y.loc[val], expit(offset.loc[val]))["log_loss"]
     for family, key, params, estimator in candidates:
@@ -142,8 +130,7 @@ def search(rows, x, features, task, out, configs=None):
         table.append(record)
         print(task, key, round(record["log_loss"], 6), flush=True)
     table = pd.DataFrame(table)
-    for family, subset in table.groupby("family"):
-        selected[family] = select(subset, task, baseline)
+    selected = {family: select(subset, task, baseline) for family, subset in table.groupby("family")}
     table["selected"] = table.key.isin(selected.values())
     table.to_csv(out / "development.csv", index=False)
     pd.DataFrame(annual).to_csv(out / "development-seasons.csv", index=False)
@@ -168,14 +155,17 @@ def search(rows, x, features, task, out, configs=None):
     pred["equal blend"] = pred.mean(axis=1)
     pred["market" if task == "moneyline" else "coin"] = expit(offset.loc[pred.index])
     results = []
+    held = rows.loc[pred.index]
+    seasons = study.years_for(held)
     for name, p in pred.items():
         for period in (*study.TEST, "pooled"):
-            subset = p if period == "pooled" else p[study.years_for(rows.loc[p.index]) == period]
+            subset = p if period == "pooled" else p[seasons == period]
             results.append(dict(family=name, period=period, **evaluate(rows, y, subset, task, 5000)))
-        tickets(rows.loc[p.index], p, task).join(rows[["Date","Home","Away","OU","ML_Home","ML_Away",
-                                                      "OverOdds","UnderOdds","Score","Win_Margin"]]).to_csv(
+        tickets(held, p, task).join(held[["Date", "Home", "Away", "OU", "ML_Home", "ML_Away",
+                                         "OverOdds", "UnderOdds", "Score", "Win_Margin"]]).to_csv(
             out / (name.replace(" ", "-") + "-prices.csv"), index=False)
-    pd.DataFrame(results).to_csv(out / "evaluation.csv", index=False)
-    rows.loc[pred.index, ["Date", "Home", "Away"]].assign(actual=y).join(pred).to_csv(
+    results = pd.DataFrame(results)
+    results.to_csv(out / "evaluation.csv", index=False)
+    held[["Date", "Home", "Away"]].assign(actual=y).join(pred).to_csv(
         out / "probabilities.csv", index=False)
-    return pd.DataFrame(results)
+    return results

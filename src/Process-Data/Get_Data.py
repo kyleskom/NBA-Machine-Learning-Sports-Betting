@@ -15,6 +15,7 @@ import toml
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, os.fspath(BASE_DIR))
 
+from src.DataProviders.seasons import iter_dates, season_bounds, season_on
 from src.Utils.Data_Validation import canonical_team  # noqa: E402
 from src.Utils.tools import get_json_data, to_data_frame  # noqa: E402
 
@@ -29,20 +30,8 @@ def load_config():
     return toml.load(CONFIG_PATH)
 
 
-def iter_dates(start_date, end_date):
-    date_pointer = start_date
-    while date_pointer <= end_date:
-        yield date_pointer
-        date_pointer += timedelta(days=1)
-
-
 def select_current_season(config, today):
-    for season_key, value in config["get-data"].items():
-        start_date = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-        end_date = datetime.strptime(value["end_date"], "%Y-%m-%d").date()
-        if start_date <= today <= end_date:
-            return season_key, value, start_date, end_date
-    return None, None, None, None
+    return season_on(config["get-data"], today)
 
 
 def get_table_dates(con):
@@ -74,8 +63,7 @@ def fetch_data(url, date_pointer, start_year, season_key):
 
 
 def backfill_season(con, url, season_key, value, existing_dates, today):
-    start_date = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-    end_date = datetime.strptime(value["end_date"], "%Y-%m-%d").date()
+    start_date, end_date = season_bounds(value)
     fetch_end = min(today - timedelta(days=1), end_date)
     missing_dates = [
         date_pointer

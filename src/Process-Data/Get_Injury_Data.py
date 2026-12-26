@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from importlib import import_module
 import json
 
+from src.DataProviders.seasons import season_bounds
 from src.Players.archive import backfill
 from src.Players.reports import refresh_reports
 from src.Players.store import DB_PATH, connect
@@ -32,7 +33,7 @@ def main():
             season = config["get-data"].get(args.season)
             if not season:
                 parser.error("Unknown season")
-            start, end = [datetime.strptime(season[k], "%Y-%m-%d").date() for k in ("start_date", "end_date")]
+            start, end = season_bounds(season)
         else:
             start, end = datetime.min.date(), today
         incomplete = False

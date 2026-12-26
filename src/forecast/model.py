@@ -20,14 +20,18 @@ def refit_variant(train, y, test, name, penalty, columns):
 
 
 def _fit(frame, y, name, penalty, columns):
-    x = frame[columns].to_numpy()
     y = np.asarray(y, dtype=float)
-    if not len(x) or set(y) != {0, 1}:
+    if not len(frame) or set(y) != {0, 1}:
         raise ValueError("Training requires both classes")
+    params = fit_ridge(frame[columns].to_numpy(), y, offset(frame, name), penalty)
+    return dict(name=name, columns=columns, **params, penalty=penalty, games=len(frame))
+
+
+def fit_ridge(x, y, baseline, penalty):
+    """Fit a logistic correction to supplied logits, scaling from training rows only."""
     mean, scale = x.mean(axis=0), x.std(axis=0)
     scale[scale < 1e-8] = 1
     design = np.column_stack([np.ones(len(x)), (x - mean) / scale])
-    baseline = offset(frame, name)
 
     def objective(weights):
         logits = baseline + design @ weights
@@ -38,8 +42,7 @@ def _fit(frame, y, name, penalty, columns):
     result = minimize(objective, np.zeros(design.shape[1]), jac=True, method="L-BFGS-B")
     if not result.success:
         raise ValueError(result.message)
-    return dict(name=name, columns=columns, mean=mean.tolist(), scale=scale.tolist(),
-                weights=result.x.tolist(), penalty=penalty, games=len(frame))
+    return dict(mean=mean.tolist(), scale=scale.tolist(), weights=result.x.tolist())
 
 
 def predict(frame, model):
@@ -50,13 +53,15 @@ def predict(frame, model):
 
 
 def _predict(frame, model):
-    name, columns = model["name"], model["columns"]
-    x = frame[columns].to_numpy()
+    return predict_ridge(frame[model["columns"]].to_numpy(), offset(frame, model["name"]), model)
+
+
+def predict_ridge(x, baseline, model):
     mean, scale, weights = (np.asarray(model[k], dtype=float) for k in ("mean", "scale", "weights"))
-    if (mean.shape != (len(columns),) or scale.shape != mean.shape or (scale <= 0).any()
-            or weights.shape != (len(columns) + 1,)):
+    if (mean.shape != (x.shape[1],) or scale.shape != mean.shape or (scale <= 0).any()
+            or weights.shape != (x.shape[1] + 1,)):
         raise ValueError("Invalid forecast parameters")
-    logits = offset(frame, name) + weights[0] + ((x - mean) / scale) @ weights[1:]
+    logits = baseline + weights[0] + ((x - mean) / scale) @ weights[1:]
     if not np.isfinite(logits).all():
         raise ValueError("Invalid forecast")
     return expit(logits)

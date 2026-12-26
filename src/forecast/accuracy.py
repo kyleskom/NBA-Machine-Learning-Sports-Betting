@@ -5,7 +5,7 @@ from scipy.special import expit
 
 from . import study, tuning
 from .features import TEAM
-from .train import KEY, metrics
+from .train import KEY
 
 # Previous study winners, fixed independently of the new feature comparisons.
 SETTINGS = {"moneyline": ("ridge-2000", "xgb-4", "nn-n32x12"),
@@ -33,43 +33,43 @@ def features_for(task, blocks):
 
 def paired(y, before, after, dates, draws=3000):
     """Positive gain means the expanded model scored better."""
+    y = np.asarray(y)
+
     def loss(p):
-        p = np.clip(np.asarray(p), 1e-12, 1 - 1e-12)
-        return -np.where(np.asarray(y), np.log(p), np.log1p(-p))
+        p = np.clip(p, 1e-12, 1 - 1e-12)
+        return -np.where(y, np.log(p), np.log1p(-p))
+    before, after = np.asarray(before), np.asarray(after)
     gain = loss(before) - loss(after)
-    hits = ((np.asarray(after) >= .5) == np.asarray(y)).astype(int)
-    hits -= ((np.asarray(before) >= .5) == np.asarray(y)).astype(int)
+    hits = ((after >= .5) == y).astype(int) - ((before >= .5) == y)
     result = dict(gain=gain.mean(), accuracy_gain=hits.mean())
     if draws:
         by_day = pd.DataFrame(dict(loss=gain, hits=hits, n=1)).groupby(np.asarray(dates)).sum().to_numpy()
         rng = np.random.default_rng(711)
         samples = rng.integers(len(by_day), size=(draws, len(by_day)))
-        totals = by_day[samples].sum(axis=1)
+        # Gather one column at a time to avoid building a 3-D bootstrap array.
+        n = by_day[:, 2][samples].sum(1)
         for i, name in enumerate(("gain", "accuracy_gain")):
-            result[name + "_low"], result[name + "_high"] = np.quantile(
-                totals[:, i] / totals[:, 2], [.025, .975])
+            means = by_day[:, i][samples].sum(1) / n
+            result[name + "_low"], result[name + "_high"] = np.quantile(means, [.025, .975])
     return result
 
 
 def scores(rows, y, estimates, references, task, years):
     """Preserve comparators and all variants, including harmful additions."""
     table = []
-    dates = study.years_for(rows)
+    seasons = study.years_for(rows).loc[estimates.index]
     for period, blocks in [("development", study.DEV), ("later", study.TEST),
                            *((year, [year]) for year in years)]:
-        idx = estimates.index[dates.loc[estimates.index].isin(blocks)]
-        if not len(idx):
+        sample = estimates[seasons.isin(blocks)]
+        if sample.empty:
             continue
-        sample = rows.loc[idx]
+        actual, dates = y.loc[sample.index], rows.Date.loc[sample.index]
         for name, reference in references.items():
-            p = estimates.loc[idx, name]
-            base = estimates.loc[idx, reference]
-            deltas = paired(y.loc[idx], base, p, sample.Date,
+            p = sample[name]
+            deltas = paired(actual, sample[reference], p, dates,
                             3000 if period in ("development", "later") and name != reference else 0)
-            bins = pd.cut(p, np.linspace(0, 1, 11), include_lowest=True)
-            error = (p - y.loc[idx]).groupby(bins, observed=True).sum().abs().sum() / len(p)
             table.append(dict(task=task, period=period, model=name, reference=reference,
-                              **metrics(y.loc[idx], p), calibration_error=error, **deltas))
+                              **tuning.probability_scores(actual, p), **deltas))
     return pd.DataFrame(table)
 
 
@@ -80,8 +80,9 @@ def compare(rows, x, task, base, extra, groups, *, reports=False):
     if expanded.columns.duplicated().any() or not np.isfinite(expanded.to_numpy()).all():
         raise ValueError("Invalid paired features")
     y, offsets, eligible = tuning.inputs(rows, x, task)
-    years = study.TEST if reports else study.DEV + study.TEST
-    years = [year for year in years if (eligible & (study.years_for(rows) == year)).any()]
+    seasons = study.years_for(rows)
+    years = [year for year in (study.TEST if reports else study.DEV + study.TEST)
+             if (eligible & (seasons == year)).any()]
     if not years:
         raise ValueError("No eligible test games")
     configs = {key: (params, fit) for _, key, params, fit in tuning.variants()}
@@ -102,11 +103,11 @@ def compare(rows, x, task, base, extra, groups, *, reports=False):
     if not reports:
         # Exploratory second pass. Select only from prior out-of-fold scores.
         # All later blocks use the same frozen development selection.
-        seasons = study.years_for(rows)
+        train = estimates[keys[0]].index
+        training_seasons = seasons.loc[train]
         filtered = []
         for year in years:
-            train = estimates[keys[0]].index
-            idx = train[seasons.loc[train] < min(year, study.TEST[0])]
+            idx = train[training_seasons < min(year, study.TEST[0])]
             selected = []
             if len(idx):
                 for label, columns in groups.items():

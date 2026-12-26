@@ -13,6 +13,22 @@ from src.forecast.train import historical
 from src.Players.store import DB_PATH
 
 
+def compare_tasks(out, name, rows, x, signals, groups=None):
+    """Use team differences for winners and team sums for totals in both studies."""
+    results = []
+    for task, columns in [("moneyline", MONEY), ("total", TOTAL)]:
+        suffix = "_sum" if task == "total" else ""
+        mapping = {k: [c + suffix for c in cols] for k, cols in (groups or {}).items()}
+        selected = ([c for cols in mapping.values() for c in cols] if mapping else
+                    [c for c in signals if c.endswith("_sum") == (task == "total")])
+        table, pred = accuracy.compare(rows, x, task, x[columns], signals[selected], mapping, reports=True)
+        pred.to_csv(out / f"{task}-{name}-predictions.csv", index=False)
+        results.append(table)
+    summary = pd.concat(results, ignore_index=True)
+    summary.to_csv(out / f"{name}-accuracy.csv", index=False)
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--players", type=Path, default=DB_PATH)
@@ -33,19 +49,11 @@ def main():
         raise ValueError("No matched afternoon reports and player histories")
     eligible = rows.loc[extra.index]
     x = build(eligible)
-    print(eligible.groupby(study.years_for(eligible)).size())
-    if sum(study.years_for(eligible) < study.TEST[0]) < 100:
+    seasons = study.years_for(eligible)
+    print(eligible.groupby(seasons).size())
+    if (seasons < study.TEST[0]).sum() < 100:
         raise ValueError("Require at least 100 prior games with report coverage")
-    results = []
-    for task, cols in [("moneyline", MONEY), ("total", TOTAL)]:
-        suffix = "_sum" if task == "total" else ""
-        mapping = {name: [c + suffix for c in values] for name, values in availability.GROUPS.items()}
-        features = extra[[col for group in mapping.values() for col in group]]
-        table, pred = accuracy.compare(eligible, x, task, x[cols], features, mapping, reports=True)
-        pred.to_csv(args.out / f"{task}-report-predictions.csv", index=False)
-        results.append(table)
-    summary = pd.concat(results, ignore_index=True)
-    summary.to_csv(args.out / "report-accuracy.csv", index=False)
+    summary = compare_tasks(args.out, "report", eligible, x, extra, availability.GROUPS)
     print(summary[summary.period == "later"][["task", "model", "games", "accuracy", "log_loss", "gain"]]
           .round(6).to_string(index=False))
     from src.forecast.minute_model import fit_minutes, role_changes
@@ -54,16 +62,9 @@ def main():
     prior_year = study.TEST[0] - 1
     if (study.years_for(players) < prior_year).any():
         learned = fit_minutes(players, (prior_year, *study.TEST))
-        sample = eligible[study.years_for(eligible) >= prior_year]
+        sample = eligible[seasons >= prior_year]
         signals = role_changes(sample, players, learned)
-        experiments = []
-        for task, cols in [("moneyline", MONEY), ("total", TOTAL)]:
-            new = signals[[c for c in signals if c.endswith("_sum") == (task == "total")]]
-            table, pred = accuracy.compare(sample, x.loc[sample.index], task, x.loc[sample.index, cols],
-                                           new, {}, reports=True)
-            experiments.append(table)
-            pred.to_csv(args.out / f"{task}-minutes-predictions.csv", index=False)
-        pd.concat(experiments, ignore_index=True).to_csv(args.out / "minutes-accuracy.csv", index=False)
+        compare_tasks(args.out, "minutes", sample, x.loc[sample.index], signals)
     else:
         learned = fit_minutes(players)
     known = players.loc[learned.index]

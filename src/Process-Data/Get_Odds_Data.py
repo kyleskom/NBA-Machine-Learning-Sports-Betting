@@ -18,6 +18,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, os.fspath(BASE_DIR))
 
 from src.DataProviders.SbrOddsProvider import scoreboard
+from src.DataProviders.seasons import iter_dates, season_bounds, season_on
 from src.Utils.Data_Validation import canonical_team, quote_identifier, select_odds_table  # noqa: E402
 
 EASTERN = ZoneInfo("America/New_York")
@@ -31,13 +32,6 @@ def load_config():
     return toml.load(CONFIG_PATH)
 
 
-def iter_dates(start_date, end_date):
-    date_pointer = start_date
-    while date_pointer <= end_date:
-        yield date_pointer
-        date_pointer += timedelta(days=1)
-
-
 def fetch_scoreboard(date_pointer):
     try:
         return SimpleNamespace(games=scoreboard(date_pointer))
@@ -49,21 +43,17 @@ def fetch_scoreboard(date_pointer):
 def parse_date_value(value):
     if isinstance(value, datetime):
         return value.date()
-    if isinstance(value, str):
+    try:
+        return datetime.fromisoformat(str(value)).date()
+    except ValueError:
+        # Older tables can contain dates with unpadded months and days.
+        if not isinstance(value, str):
+            return None
         for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
             try:
                 return datetime.strptime(value, fmt).date()
             except ValueError:
                 continue
-        try:
-            return datetime.fromisoformat(value).date()
-        except ValueError:
-            return None
-    if value is None:
-        return None
-    try:
-        return datetime.fromisoformat(str(value)).date()
-    except ValueError:
         return None
 
 
@@ -76,24 +66,14 @@ def table_exists(con, table_name):
 
 
 def select_current_season(config, today):
-    for season_key, value in config["get-odds-data"].items():
-        start_date = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-        end_date = datetime.strptime(value["end_date"], "%Y-%m-%d").date()
-        if start_date <= today <= end_date:
-            return season_key, value, start_date, end_date
-    return None, None, None, None
+    return season_on(config["get-odds-data"], today)
 
 
 def get_existing_dates(con, season_key):
     if not table_exists(con, season_key):
         return set()
     cursor = con.execute(f'SELECT DISTINCT Date FROM {quote_identifier(season_key)}')
-    dates = set()
-    for (value,) in cursor.fetchall():
-        date_value = parse_date_value(value)
-        if date_value:
-            dates.add(date_value)
-    return dates
+    return {day for (value,) in cursor if (day := parse_date_value(value))}
 
 
 def valid_result(points, margin):
@@ -214,8 +194,9 @@ def merge_finals(con, table, rows):
         # An inserted game can change rest for later games already in the table.
         last = {}
         updates = []
-        for rowid, raw_day, home, away, points, margin in con.execute(
-            f"SELECT rowid, Date, Home, Away, Points, Win_Margin FROM {name} ORDER BY Date"
+        for rowid, raw_day, home, away, points, margin, home_rest, away_rest in con.execute(
+            f"SELECT rowid, Date, Home, Away, Points, Win_Margin, Days_Rest_Home, Days_Rest_Away "
+            f"FROM {name} ORDER BY Date"
         ):
             day = parse_date_value(raw_day)
             if not day or points is None or margin is None or not valid_result(points, margin):
@@ -225,13 +206,14 @@ def merge_finals(con, table, rows):
             if min(rest) < 1:
                 raise ValueError(f"Conflicting games on {day} for {teams}")
             last[teams[0]] = last[teams[1]] = day
-            updates.append((*rest, rowid))
+            if rest != [home_rest, away_rest]:
+                updates.append((*rest, rowid))
         con.executemany(f"UPDATE {name} SET Days_Rest_Home=?, Days_Rest_Away=? WHERE rowid=?", updates)
 
 
 def backfill_season(con, season_key, value, sportsbook, today, *, incremental=False):
-    start = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-    end = min(today, datetime.strptime(value["end_date"], "%Y-%m-%d").date())
+    start, end = season_bounds(value)
+    end = min(today, end)
     table = select_odds_table(con, season_key) or f"odds_{season_key}"
     if incremental:
         # Revisit the latest two days to fill partially available slates.

@@ -16,6 +16,7 @@ import toml
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, str(BASE_DIR))
 
+from src.DataProviders.seasons import season_bounds
 from src.Utils.rest import recent_games
 from src.Utils.Data_Validation import (  # noqa: E402
     canonical_team, read_table, select_odds_table, table_names, validate_games,
@@ -87,8 +88,8 @@ def season_games(odds_con, teams_con, dates, season_key, config):
     skipped = Counter(invalid_odds=len(invalid))
     odds = odds.drop(index=list(invalid))
     odds["Date"] = odds.Date.map(normalize_date)
-    start, end = (datetime.strptime(config[field], "%Y-%m-%d").date().isoformat()
-                  for field in ("start_date", "end_date"))
+    season_start, season_end = season_bounds(config)
+    start, end = season_start.isoformat(), season_end.isoformat()
 
     available = set(dates)
     for game_day, games in odds.groupby("Date", sort=True):
@@ -100,7 +101,7 @@ def season_games(odds_con, teams_con, dates, season_key, config):
             skipped["no_recent_prior_snapshot"] += len(games)
             continue
         teams = fetch_team_table(teams_con, snapshot_day)
-        seen = recent_games(teams_con, date.fromisoformat(game_day), available, date.fromisoformat(start))
+        seen = recent_games(teams_con, date.fromisoformat(game_day), available, season_start)
         for row in games.itertuples(index=False):
             features = build_game_features(teams, row.Home, row.Away)
             if features is None:

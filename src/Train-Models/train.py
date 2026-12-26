@@ -19,14 +19,15 @@ from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from src.Utils.Data_Validation import read_table, table_names
 from src.Utils.legacy_models import MODELS, calibrate, matrix, model_record
 
 
 def load_data(table, family, totals, db=ROOT / "Data" / "dataset.sqlite"):
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
-        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+        if table not in table_names(connection):
             raise ValueError(f"Missing table {table}. Run Create_Games first.")
-        frame = pd.read_sql_query('SELECT * FROM "' + table.replace('"', '""') + '"', connection)
+        frame = read_table(connection, table)
     if "SnapshotDate" not in frame:
         raise ValueError("Pregame SnapshotDate required. Rebuild with Create_Games.")
     frame["Date"] = pd.to_datetime(frame["Date"]).dt.normalize()
@@ -69,8 +70,7 @@ class BoosterEstimator(ClassifierMixin, BaseEstimator):
         return self
 
     def predict_proba(self, X):
-        import xgboost as xgb
-        return self.booster.predict(xgb.DMatrix(X))
+        return self.booster.inplace_predict(X)
 
 
 def export_calibration(model):
@@ -109,11 +109,12 @@ def fit(family, params, X, y, dates):
 
 def train_tabular(args, family, classes, X, y, dates, test):
     end = cut(dates[:test], 0.1) if args.calibration != "none" else test
+    windows = tuple(folds(dates[:end], args.splits))
     scores = []
     for trial in range(args.trials):
         params = candidate(family, args.seed + trial, classes)
         losses = []
-        for train, valid in folds(dates[:end], args.splits):
+        for train, valid in windows:
             model = fit(family, params, X[train], y[train], dates[train])
             losses.append(log_loss(y[valid], model.predict_proba(X[valid]), labels=range(classes)))
         scores.append((float(np.mean(losses)), params))
@@ -203,12 +204,9 @@ def main(family, totals):
     key = family + ("_uo" if totals else "_ml")
     base = MODELS / "candidates" / f"{key}_{uuid4().hex}"
     base.parent.mkdir(parents=True, exist_ok=True)
-    if family == "nn":
-        path = base.with_suffix(".keras")
-        model.save(path)
-    else:
-        path = base.with_suffix(".json")
-        model.booster.save_model(path)
+    suffix, save = (".keras", model.save) if family == "nn" else (".json", model.booster.save_model)
+    path = base.with_suffix(suffix)
+    save(path)
     metadata = base.with_suffix(".metadata.json")
     metadata.write_text(json.dumps({key: model_record(path, family, totals, calibration)},
                                    indent=2, allow_nan=False) + "\n")

@@ -127,6 +127,22 @@ def parse_pdf(content, game_date):
             "complete_teams": complete}
 
 
+def fetch_injury_pdf(url, game_date, timeout):
+    """A missing or off-date PDF allows the caller to try another slot."""
+    try:
+        content, _ = get_bytes(url, headers=HEADERS, attempts=1, timeout=timeout)
+    except FeedError as exc:
+        if getattr(getattr(exc.__cause__, "response", None), "status_code", None) in (403, 404):
+            return None
+        raise
+    fetched = utc_now()
+    payload = parse_pdf(content, game_date)
+    if payload is None:
+        return None
+    payload["_artifact"] = dict(source_url=url, content=content, parser_version=PDF_PARSER_VERSION)
+    return payload, fetched
+
+
 def official_injury_snapshot(game_date, report_at=None):
     """Try four recent slots, or request one specified archive slot exactly."""
     day = date.fromisoformat(game_date)
@@ -142,19 +158,9 @@ def official_injury_snapshot(game_date, report_at=None):
         candidate = slot - timedelta(minutes=offset * 15)
         if candidate.date() < day - timedelta(days=1):
             break
-        url = PDF_URL.format(candidate)
-        try:
-            content, _ = get_bytes(url, headers=HEADERS, attempts=1, timeout=10)
-        except FeedError as exc:
-            if getattr(getattr(exc.__cause__, "response", None), "status_code", None) in (403, 404):
-                continue
-            raise
-        fetched = utc_now()
-        payload = parse_pdf(content, game_date)
-        if payload is not None:
-            payload["_artifact"] = {"source_url": url, "content": content,
-                                    "parser_version": PDF_PARSER_VERSION}
-            return payload, fetched
+        snapshot = fetch_injury_pdf(PDF_URL.format(candidate), game_date, timeout=10)
+        if snapshot is not None:
+            return snapshot
     raise FeedError("No official NBA injury report for this slate in the requested slots")
 
 
