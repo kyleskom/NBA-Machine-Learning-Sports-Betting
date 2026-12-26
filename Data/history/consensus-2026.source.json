@@ -1,0 +1,14 @@
+{
+  "source_url": "https://huggingface.co/datasets/minmaxxxer/nba-odds-2026-27/resolve/main/nba_2026_27_odds.csv",
+  "license": "CC-BY-4.0",
+  "attribution": "minmaxxxer, NBA 2026-27 Odds and Results",
+  "staged_at": "2026-12-26T17:33:44.938270+00:00",
+  "sha256": "313fd460a566f58fb33fc496e4ee9574887ddf82de19fbc8f4daa5865d6a99de",
+  "source_rows": 424,
+  "verified": 422,
+  "excluded": 2,
+  "without_book_prices": 379,
+  "usage": "Untimed consensus summaries. Exclude from decision inputs, CLV and returns.",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "changes": "Selected columns, normalized identifiers, matched dates and final scores, omitted unmatched records and flagged local price coverage. SHA-256 refers to the original download."
+}

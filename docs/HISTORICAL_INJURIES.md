@@ -17,7 +17,7 @@ The primary study looks for the 4:30 p.m. Eastern report and requires publicatio
 
 ## Independent early afternoon sample
 
-Some older seasons have a 1:30 p.m. report. Collect those separately. The old nine-column layout lists both current and previous status. The adapter keeps the current designation and separates injury reasons from player names.
+The [early report feature archive](../Data/history/injuries-1345.csv.gz) covers 2,332 eligible games. The local import recovered 472 reports containing 22,913 status entries between December 18, 2018 and July 20, 2021. Each game includes the publication time, decision time, scheduled tip and PDF digest. Some older seasons have a 1:30 p.m. report. Collect those separately. The old nine-column layout lists both current and previous status. The adapter keeps the current designation and separates injury reasons from player names.
 
 ```bash
 mkdir -p Data/Backtests
