@@ -31,6 +31,9 @@ def effects(frame, task):
         refs = [baseline]
         if family != "control" and label not in ("Previous", "Independent"):
             refs.append(family + " / Previous")
+        without = family + " / Market error without lineups"
+        if label == "Market error" and without in p:
+            refs.append(without)
         for ref in refs:
             for year in [*sorted(set(years)), "pooled"]:
                 pooled = year == "pooled"
@@ -49,7 +52,9 @@ def render(table):
              Each row uses the same games as its reference. Each table has its own color scale.</p>
              <p>Market uses the no-vig moneyline. Coin uses 50% on non-push totals.
              Previous is the calibrated five-member player ensemble. Single additions are separate refits.
-             Combined uses all available groups. Independent has no odds inputs.</p>"""]
+             Combined uses all available groups. Independent has no odds inputs.
+             Market error without lineups holds the probability correction method fixed
+             and removes only the lineup inputs.</p>"""]
     for (task, ref), rows in table.groupby(["task", "reference"]):
         pages.append(f"<h2>{escape(task.title())} compared with {escape(ref)}</h2>")
         pages.append(heat_table(rows[rows.year != "pooled"], rows[rows.year == "pooled"], "benefit"))

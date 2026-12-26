@@ -107,6 +107,9 @@ def forecasts(rows, x, task, family, folds, *, stress=False):
             independent = [c for c in base if c not in ("market", "market_tail")]
             independent += [c for c in extra if c not in blocks["Quotes"]]
             yield "Independent", estimate(independent, logit(x.sim_home))
+        if seen.intersection(blocks["Lineups"]):
+            without = [c for c in base + extra if c not in blocks["Lineups"]]
+            yield "Market error without lineups", estimate(without, rows.fair, regression=True)
         yield "Market error", estimate(base + extra, rows.fair, regression=True)
         if stress:
             return
@@ -136,7 +139,7 @@ def earlier_seasons(rows, x, out):
         frame.to_csv(out / "earlier.csv", index=False)
         pd.concat(predictions, ignore_index=True).to_csv(out / "earlier-predictions.csv", index=False)
         print("Earlier development seasons")
-        print(frame[["period", "family", "games", "bets", "wins", "units", "roi"]].to_string(index=False))
+        print(frame[["period", "family", "features", "games", "bets", "wins", "units", "roi"]].to_string(index=False))
 
 
 def compare(rows, x, out, *, replay=False):
@@ -166,7 +169,7 @@ def compare(rows, x, out, *, replay=False):
             print(task, family, flush=True)
             for level, (p, members) in forecasts(rows, x, task, family, folds):
                 record(family, level, p)
-                if money and level in ("Combined", "Market error", "Independent"):
+                if money and level in ("Combined", "Market error", "Market error without lineups", "Independent"):
                     stability.extend(ensemble.stability(rows, y, members, folds,
                                                        dict(family=family, features=level)))
     # Closing receipts only grade moneyline decisions already made.

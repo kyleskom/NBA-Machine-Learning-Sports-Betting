@@ -90,7 +90,22 @@ class MarketResearch(unittest.TestCase):
             fits = dict(variants)
         self.assertIn("Quotes", fits)
         self.assertNotIn("Lineups", fits)
+        self.assertNotIn("Market error without lineups", fits)
         np.testing.assert_allclose(fits["Market error"][1], .72)
+        # Both fits must use the same market offset and training windows.
+        x["lineup_net"] = np.arange(len(x)) + 100
+        widths = []
+
+        def control(a, y, b, train_base, test_base, settings, regression):
+            if regression:
+                np.testing.assert_allclose(train_base, .72)
+                widths.append((a.shape[1], bool((a >= 100).any())))
+            return predict(a, y, b, train_base, test_base, settings, regression)
+
+        with patch.object(trees, "predict_variant", side_effect=control):
+            fits = dict(research.forecasts(rows, x, "moneyline", "xgb", [2025]))
+        self.assertIn("Market error without lineups", fits)
+        self.assertEqual(set(widths), {(widths[0][0], False), (widths[0][0] + 1, True)})
 
     def test_heatmap_requires_paired_games(self):
         data = pd.DataFrame(dict(task="moneyline", family=["control", "xgb", "xgb"],

@@ -170,6 +170,8 @@ python scripts/accuracy_heatmap.py
 
 With the full requirements installed, refit both families offline from the bundled 5,518-game snapshot. No downloads or player database are required. The live models and paper ledger stay unchanged.
 
+The [lineup archive](Data/history/lineups.csv.gz) covers 24,643 validated games. The [coverage report](Data/history/lineups.source.json) lists the 202 exclusions. On the same 1,149 evaluation games, adding the expanded lineup inputs reduced simulated returns for both market-error models. The replay also refits each model without lineup features so you can check the difference directly.
+
 ```bash
 python -m src.forecast.research --frozen
 python scripts/market_heatmap.py --out Data/Backtests/market-replay --show

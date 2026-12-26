@@ -1,5 +1,6 @@
 """Offline checks for NBA rotation and play-by-play ingestion and projection."""
 from datetime import date
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -20,6 +21,19 @@ from src.forecast import lineups
 
 HOME, AWAY = map(team_id, ["ATL", "BOS"])
 DAY = date(2024, 1, 1)
+
+
+class BundledHistory(unittest.TestCase):
+    def test_export_matches_manifest_and_exclusions(self):
+        root = Path(__file__).resolve().parents[1] / "Data/history"
+        report = json.loads((root / "lineups.source.json").read_text())
+        with (root / "lineups.csv.gz").open("rb") as data:
+            self.assertEqual(hashlib.file_digest(data, "sha256").hexdigest(), report["sha256"])
+        self.assertFalse(set(report["missing_rotations"]) & set(report["rejected"]))
+        self.assertEqual(report["uncached"], len(report["missing_rotations"]))
+        self.assertEqual(report["verified"], report["accepted"] + report["uncached"] + len(report["rejected"]))
+        for name in ("accepted", "possessions"):
+            self.assertEqual(sum(s[name] for s in report["seasons"].values()), report[name])
 
 
 def source(gid):
@@ -77,6 +91,70 @@ class LineupTests(unittest.TestCase):
                     (f"2024-01-0{n}", gid, HOME if home else AWAY, "HOME" if home else "AWAY",
                      f"nba:{i}", {10: 1, 15: 47}.get(i, 48), {10: 2, 15: 3, 20: 2}.get(i, 0)))
         self.db.commit()
+
+    def mirror(self, gid):
+        rotation, play = source(gid)
+        actions = play["game"]["actions"]
+        for i, pid, amount in ((0, 10, 2), (3, 20, 2), (4, 15, 3)):
+            actions[i].update(personId=pid, shotValue=amount)
+        root = self.path.parent
+        for name, obj in (("gamerotation", rotation), ("playbyplayv3", play)):
+            path = root / name / "2024" / f"{gid}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(obj))
+        return path, play
+
+    @patch.object(download, "_fetch", side_effect=AssertionError("offline"))
+    def test_mirror_skips_missing_pairs_and_rejects_mismatched_ids(self, http):
+        root = self.path.parent
+        self.mirror("1")
+        path, play = self.mirror("2")
+        play["game"]["gameId"] = "1"
+        path.write_text(json.dumps(play))
+        result = list(download.backfill(self.db, DAY, date(2024, 1, 3), archive=root, offline=True))
+        self.assertEqual([r["status"] for r in result], ["cached", "failed", "missing"])
+        self.assertEqual(self.db.execute("SELECT game_id FROM nba_lineup_sources").fetchall(), [("nba:1",)])
+        http.assert_not_called()
+
+    @patch.object(download.time, "sleep")
+    @patch.object(download, "get_json_with_metadata", side_effect=fetch)
+    def test_mirror_fetches_only_missing_rotation(self, http, sleep):
+        self.mirror("1")
+        (self.path.parent / "gamerotation/2024/1.json").write_text('{"resultSets":[]}')
+        result, = download.backfill(self.db, DAY, DAY, archive=self.path.parent)
+        self.assertEqual((result["gamerotation"], result["playbyplayv3"]), ("nba", "archive"))
+        self.assertTrue(http.call_args.args[0].endswith("gamerotation"))
+        self.assertEqual(http.call_count, 1)
+
+    def test_legacy_zero_scores_and_replay_conflicts_require_matching_box_points(self):
+        for gid in ("1", "2", "3", "4"):
+            path, play = self.mirror(gid)
+            events = play["game"]["actions"]
+            events[2].update(scoreHome="0", scoreAway="0")
+            if gid != "1":
+                events.insert(3, dict(actionType="Instant Replay", scoreHome="1", scoreAway="0"))
+                events.append(dict(actionType="Instant Replay", scoreHome="5", scoreAway="2"))
+            if gid == "3":
+                events[0]["personId"] = 15  # correct team score, wrong scorer
+            if gid == "4":
+                events[-2]["scoreHome"] = "4"
+            path.write_text(json.dumps(play))
+        list(download.backfill(self.db, DAY, date(2024, 1, 4), archive=self.path.parent, offline=True))
+        errors = {}
+        games = list(lineups.archive(self.db, date.max, errors=errors))
+        self.assertEqual(len(games), 2)
+        self.assertEqual(games[0][2], games[1][2])
+        self.assertIn("player points", errors["nba:3"])
+        self.assertIn("mismatched", errors["nba:4"])
+        export = self.path.parent / "lineups.csv.gz"
+        result = download.audit(self.db, DAY, date(2024, 1, 4), export)
+        self.assertEqual(result, dict(verified=4, accepted=2, uncached=0, possessions=6, rejected=errors))
+        frame = pd.read_csv(export)
+        self.assertEqual(set(frame.game_id), {"nba:1", "nba:2"})
+        self.assertEqual(frame.groupby("offense").points.sum().to_dict(), {HOME: 10, AWAY: 4})
+        self.assertTrue(frame.attackers.str.split().map(len).eq(5).all())
+        self.assertEqual(frame.possessions.sum(), 6)
+        self.assertEqual(list(lineups.matchups(games[0][2] * 2))[0][-2:], (2, 4))
 
     @patch.object(download.time, "sleep")
     @patch.object(download, "get_json_with_metadata", side_effect=fetch)

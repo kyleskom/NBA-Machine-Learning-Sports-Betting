@@ -75,38 +75,80 @@ def _clock(action):
     return min(period, 4) * 7200 + max(0, period - 4) * 3000 - left
 
 
-def possessions(gid, rotation, play, overtime, roster, teams, score):
+class _ScoreConflict(ValueError):
+    """The running score may be stale during a replay review."""
+
+
+def _has_score(event):
+    # Older NBA feeds encode a non-scoring event as "0", "0" instead of blanks.
+    return event["scoreHome"] != "" and (event["scoreHome"], event["scoreAway"]) != ("0", "0")
+
+
+def _scoring(actions, roster, points):
+    """Reconcile scoring plays against every player's final, ignoring replay score flashes."""
+    totals = Counter()
+    values = {}
+    for i, event in enumerate(actions):
+        kind = event["actionType"]
+        if kind == "Made Shot":
+            value = event["shotValue"]
+            if value not in (2, 3):
+                raise ValueError("Invalid shot value")
+        elif kind == "Free Throw" and _has_score(event) and not event["description"].startswith("MISS "):
+            value = 1
+        else:
+            continue
+        player = f"nba:{event['personId']}"
+        if roster.get(player, (None,))[0] != event["teamId"]:
+            raise ValueError("Unverified scorer")
+        totals[player] += value
+        values[i] = value
+    if totals != Counter(points):
+        raise ValueError("Scoring plays disagree with verified player points")
+    return values
+
+
+def possessions(gid, rotation, play, overtime, roster, teams, score, *, points=None):
     """Return (offense, five attackers, five defenders, points) per possession."""
     final = 28800 + 3000 * overtime
     stops, lineups = _rotations(gid, rotation, final, roster)
     game = play["game"]
     actions = game["actions"]
-    if (game["gameId"] != gid or not actions or actions[-1]["subType"] != "end"
-            or actions[-1]["actionType"] != "period" or _clock(actions[-1]) != final):
+    # A replay notice can follow the final period marker.
+    end = len(actions) - 1
+    while end >= 0 and actions[end]["actionType"] == "Instant Replay":
+        end -= 1
+    if (game["gameId"] != gid or end < 0 or actions[end]["actionType"] != "period"
+            or actions[end]["subType"] != "end" or _clock(actions[end]) != final
+            or (int(actions[end]["scoreHome"]), int(actions[end]["scoreAway"])) != score):
         raise ValueError("Unfinished or mismatched play-by-play")
+    values = _scoring(actions, roster, points) if points is not None else None
     previous = (0, 0)
     result = []
     last_key = changed = None
-    for event in actions:
+    for i, event in enumerate(actions):
         kind = event["actionType"]
         if kind == "Substitution" or (kind == "period" and event["subType"] == "start"):
             changed = _clock(event)
         updated = previous
-        if event["scoreHome"] != "":
+        if values is None and _has_score(event):
             updated = (int(event["scoreHome"]), int(event["scoreAway"]))
         if kind not in ("Made Shot", "Missed Shot", "Free Throw", "Turnover", "Heave"):
             if updated != previous:
-                raise ValueError("Unresolved scoring correction")
+                raise _ScoreConflict("Unresolved scoring correction")
             continue
         tid = event["teamId"] or event["personId"]  # team turnovers
-        if not tid and kind == "Heave":
-            tid = {"h": teams[0], "v": teams[1]}[event["location"]]
+        if not tid and kind in ("Heave", "Turnover"):
+            tid = {"h": teams[0], "v": teams[1]}.get(event["location"])
         if tid not in teams:
             raise ValueError("Action from unknown team")
         side = teams.index(tid)
+        if values is not None:
+            updated = list(previous)
+            updated[side] += values.get(i, 0)
         gained = updated[side] - previous[side]
         if not 0 <= gained <= 3 or updated[1-side] != previous[1-side]:
-            raise ValueError("Inconsistent scoring sequence")
+            raise _ScoreConflict("Inconsistent scoring sequence")
         previous = updated
         key = event["period"], tid
         if key != last_key:
@@ -120,12 +162,12 @@ def possessions(gid, rotation, play, overtime, roster, teams, score):
             result.append([tid, unit[tid], unit[teams[1-side]], 0])
             last_key = key
         result[-1][3] += gained
-    if previous != score or {r[0] for r in result} != set(teams):
+    if tuple(previous) != score or {r[0] for r in result} != set(teams):
         raise ValueError("Play-by-play disagrees with verified score")
     return result
 
 
-def archive(db, through, observed=None, errors=None, start=date.min):
+def verified_games(db, through, observed=None, errors=None, start=date.min):
     """Match each source pair to an unchanged final. Ignore rejected games."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nba_lineup_sources'").fetchone():
         return
@@ -142,24 +184,45 @@ def archive(db, through, observed=None, errors=None, start=date.min):
     # source JSON, so a concurrent download can keep committing each game.
     games = db.execute(query + " ORDER BY l.GAME_DATE, f.game_id", args).fetchall()
     for day, gid, ot in games:
-        roster, teams, score = {}, {}, Counter()
+        roster, teams, score, points = {}, {}, Counter(), {}
         records = db.execute("""SELECT PLAYER_ID, TEAM_ID, HOME_AWAY, MIN, PTS
                                 FROM player_game_logs WHERE GAME_ID=? AND SOURCE='nba'""", (gid,))
         for pid, team, side, minutes, pts in records:
             roster[pid] = team, minutes
+            points[pid] = pts
             teams[side] = team
             score[side] += pts
         try:
             raw = db.execute("SELECT rotation, actions FROM nba_lineup_sources WHERE game_id=?", (gid,)).fetchone()
             rotation, play = (json.loads(zlib.decompress(x)) for x in raw)
             sides = teams["HOME"], teams["AWAY"]
-            data = possessions(gid.removeprefix("nba:"), rotation, play, ot, roster,
-                               sides, (score["HOME"], score["AWAY"]))
+            args = (gid.removeprefix("nba:"), rotation, play, ot, roster,
+                    sides, (score["HOME"], score["AWAY"]))
+            try:
+                data = possessions(*args)
+            except _ScoreConflict:
+                data = possessions(*args, points=points)
         except (ValueError, KeyError, TypeError, OverflowError, zlib.error) as exc:
             if errors is not None:
                 errors[gid] = str(exc)
             continue
+        yield gid, day, sides, data
+
+
+def archive(db, through, observed=None, errors=None, start=date.min):
+    for _, day, sides, data in verified_games(db, through, observed, errors, start):
         yield date.fromisoformat(day).toordinal(), sides, data
+
+
+def matchups(data):
+    """Combine possessions played by the same attacking and defending units."""
+    counts = Counter()
+    scores = Counter()
+    for tid, attack, defense, pts in data:
+        counts[tid, attack, defense] += 1
+        scores[tid, attack, defense] += pts
+    for key, count in counts.items():
+        yield *key, count, scores[key]
 
 
 def _weekly(games, mondays):
@@ -168,16 +231,11 @@ def _weekly(games, mondays):
     ids = {}
     columns, weights, points, days = [], [], [], []
     for played, _, data in games:
-        counts = Counter()
-        scores = Counter()
-        for _, attack, defense, pts in data:
-            counts[attack, defense] += 1
-            scores[attack, defense] += pts
-        for key, count in counts.items():
-            for j, unit in enumerate(key):
+        for _, attack, defense, count, score in matchups(data):
+            for j, unit in enumerate((attack, defense)):
                 columns.extend(2 * ids.setdefault(pid, len(ids)) + j for pid in unit)
             weights.append(count / 100)
-            points.append(100 * scores[key] / count)
+            points.append(100 * score / count)
             days.append(played)
     matrix = csr_matrix((np.tile([1.] * 5 + [-1.] * 5, len(weights)), columns,
                          np.arange(0, len(columns) + 1, 10)), shape=(len(weights), 2 * len(ids)))
