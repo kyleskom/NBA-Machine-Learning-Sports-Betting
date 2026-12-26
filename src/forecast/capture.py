@@ -177,10 +177,13 @@ def record(con, games, predictions, now, error=None):
     return summaries
 
 
-def capture(con, players, day):
-    reports = refresh_reports(players, day.isoformat())
+def capture(con, players, day, *, reports=None, forecast_enabled=True):
+    if reports is None:
+        reports = refresh_reports(players, day.isoformat())
     request = markets.collect(con, day)
-    predictions, error = score(markets.replay(con, day, datetime.now(timezone.utc)), day)
+    predictions, error = [], None
+    if forecast_enabled:
+        predictions, error = score(markets.replay(con, day, datetime.now(timezone.utc)), day)
     # Recheck start times and quote age after any network/forecast delay.
     now = datetime.now(timezone.utc)
     games = observe(players, day, markets.replay(con, day, now), now)

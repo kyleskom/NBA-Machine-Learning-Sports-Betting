@@ -18,7 +18,24 @@ Both databases are local and ignored by Git. Use `--markets-db` and `--players-d
 | `Data/market_observations.sqlite` | Scoreboard JSON and schedule, receipt and parser version, game revisions, both sides of each market, decision evidence and paper events |
 | `Data/player_observations.sqlite` | NBA source artifacts, report versions, ingest results, validated player logs, finals and quarantined games |
 
-Run the command again to append a new observation. No background job is installed. For a pilot, schedule calls to **finish before** each desired cutoff at 24 hours, 6 hours, 90, 30, 10 and 2 minutes before tip. At 24 hours, specify tomorrow's Eastern game date when necessary. Batch coincident tips by slate. Capture again after a new injury report and after games finish. Respect provider limits. A missed window remains missing.
+## Automate collection and register the pilot
+
+On macOS, install the local per-user LaunchAgent from the Python environment you use for forecasts.
+
+```bash
+python scripts/manage_capture.py install
+python scripts/manage_capture.py status
+python -m src.forecast.scheduler status
+```
+
+Installation registers the first 14 scheduled Eastern dates with every 30-minute cutoff still ahead, starts collection and reloads it at login. Reinstalling restarts the worker and preserves the original cohort. The current day's remaining games are collected even when earlier tips exclude it from the pilot. The background worker uses this checkout, its virtual environment and the two local databases. Keep the Mac awake, online and logged in. Switching branches, moving the project or removing its environment can interrupt collection. The job does not wake a sleeping Mac. A late wake cannot backdate observations.
+
+- The scheduler reads the bundled UTC schedule, considers observed tip revisions, and batches games sharing a cutoff on the same slate. It starts collection 100 seconds before the 6-hour, 90-, 30-, 10- and 2-minute cutoffs. The 24-hour sample starts 160 seconds ahead to stagger tomorrow's requests. The five-minute freshness limit and actual receipt time determine eligibility. Never count a late result at an earlier cutoff.
+- During the last 90 minutes it checks reports a minute after each quarter hour and requests another scoreboard if the returned player records change. There is no push feed. Paper signals trigger a price recheck after 35 seconds. The worker requests finals 4 and 10 hours after the last tip. It continues sampling future slates after the pilot closes, while games remain in the schedule.
+- The market database stores the cohort in `capture_pilot` and job times and results in `capture_jobs`. A single-worker lock and completed job keys protect against duplicate polls. Interrupted work can resume until the deadline. Failed requests are logged. Review recent outcomes with the scheduler status command or inspect `~/Library/Logs/com.kyleskom.nba-capture.log`.
+- The worker updates `Data/Backtests/capture-pilot.json` about every 15 minutes until the last pilot tip. Status computes a fresh view on demand. The report counts cutoffs due, receipts including failures, games observed, two-sided moneylines, three-book coverage and both teams' injury and lineup coverage. Earlier missed windows are labeled `before_start`. Unobserved games and dates remain in the denominator. The 30-minute score needs three simultaneous books on at least 80% of games. `target_met` stays null until all 14 slates have reached their last tip. The target measures coverage only.
+
+Remove the LaunchAgent with `python scripts/manage_capture.py remove`. Saved data stays in place. For a foreground worker on macOS or Linux, run `python -m src.forecast.scheduler start` once to register the dates, then `python -m src.forecast.scheduler run`. Use `tick` for a single due batch with no waiting. Use only one worker per database. All three commands accept `--markets-db`, `--players-db` and `--report` to isolate a separate study.
 
 ## Replay and measure coverage
 
@@ -33,13 +50,13 @@ These views use local receipts only. Replay takes an offset-aware ISO timestamp.
 
 - Each full-game pair requires matching sides, book and line, valid American prices and a pregame status. A later missing, failed, suspended or incomplete observation invalidates old prices. Tip revisions are retained. Cross-date links require the same ordered teams and an explicit match number or provider ID.
 - The pinned scraper combines feeds internally and usually omits event IDs, price publication times and suspension indicators. We save its returned JSON. Receipt time is the fallback for price age. A repeated quote does not prove the book was accepting bets. The schedule is a local reference and may lag postponements.
-- Window counts use the latest observation no later than each cutoff. The default maximum age is 300 seconds. The pilot tests whether three distinct moneyline books were simultaneously available at 30 minutes for at least 80% of games across 14 completed scheduled slates. Unobserved dates count against coverage. Book names alone do not establish independent pricing.
+- Window counts use the latest observation no later than each cutoff. The default maximum age is 300 seconds. The markets-only pilot command is a rolling diagnostic. Use scheduler status for the fixed prospective cohort. The diagnostic tests whether three distinct moneyline books were simultaneously available at 30 minutes for at least 80% of games across 14 completed scheduled slates. Unobserved dates count against coverage. Book names alone do not establish independent pricing.
 
 ## Inspect the separate paper control
 
 Only today's fresh moneylines can generate a signal. Each book gets the existing forecast using its own no-vig price. The highest estimated return across books and sides must reach 2%. This policy is a new comparison for research. The original single-book control remains available. Player reports are recorded as evidence and have no effect on probabilities yet.
 
-One signal per game under `same-book-ml-2pct-v1` is allowed. **Run the combined command again 30–120 seconds after a signal** to observe the simulated fill. A recheck must see the same book and side at equal or better payout before tip. An earlier eligible recheck cannot be skipped. A worse price, unavailable market, expired signal or schedule change voids the simulation when next checked. A filled ticket settles for one unit of risk on a matching final from a later capture. Missing finals leave tickets open. These timing and fill assumptions are experimental.
+One signal per game under `same-book-ml-2pct-v1` is allowed. The scheduler rechecks automatically. In manual mode, **run the combined command again 30–120 seconds after a signal** to observe the simulated fill. A recheck must see the same book and side at equal or better payout before tip. An earlier eligible recheck cannot be skipped. A worse price, unavailable market, expired signal or schedule change voids the simulation when next checked. A filled ticket settles for one unit of risk on a matching final from a later capture. Missing finals leave tickets open. These timing and fill assumptions are experimental.
 
 ```sql
 SELECT game_id, recorded_at, stage, detail FROM ticket_events ORDER BY recorded_at;
