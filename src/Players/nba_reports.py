@@ -1,0 +1,195 @@
+"""NBA injury-PDF and daily-lineup adapters ported from 2026/major."""
+from datetime import date, datetime, timedelta, timezone
+import io
+import re
+from zoneinfo import ZoneInfo
+
+from .http import FeedError, get_bytes, get_json_with_metadata
+from .identity import TEAM_NAMES, team_id
+
+EASTERN = ZoneInfo("America/New_York")
+PDF_URL = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{:%Y-%m-%d_%I_%M%p}.pdf"
+LINEUP_URL = "https://stats.nba.com/js/data/leaders/00_daily_lineups_{:%Y%m%d}.json"
+HEADERS = {"User-Agent": "Mozilla/5.0"}
+# pypdf layout mode sometimes joins words ("Oklahoma CityThunder").
+TEAM_LABELS = [(tid, re.compile(r"\s*".join(label.split()) + r"\b"))
+               for tid, label in [*TEAM_NAMES.items(), (team_id("LAC"), "Los Angeles Clippers")]]
+PLAYER = re.compile(r"(?P<last>.+),\s*(?P<first>[^,]+?)\s+"
+                    r"(?P<status>Out|Doubtful|Questionable|Probable|Available)\b", re.I)
+REPORT_TIME = re.compile(r"Injury\s*Report:\s*(\d+/\d+/\d{2}\s+\d+:\d+\s*[AP]M)")
+LIMIT = re.compile(r"\b(\d{1,2})[- ]minutes?\s+(?:limit|restriction|cap)\b", re.I)
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def _parse_official_injury_text(text, game_date):
+    """Only parse the target slate. Unknown columns must never inherit the prior team."""
+    target = date.fromisoformat(game_date)
+    day = team = None
+    complete, records = set(), []
+    reason_prefix = ""
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if not line or line.startswith(("Injury Report:", "Page ", "Game Date")):
+            continue
+        if match := re.match(r"\d{2}/\d{2}/\d{4}", line):
+            day = datetime.strptime(match[0], "%m/%d/%Y").date()
+            team = None
+        if day != target:
+            continue
+        if line.startswith(("Injury/Illness", "G League", "Personal", "Return to")):
+            reason_prefix = line
+            continue
+        if re.search(r"[A-Z]{2,3}@[A-Z]{2,3}", line):
+            team = None
+        for tid, pattern in TEAM_LABELS:
+            if match := pattern.search(line):
+                team = tid
+                line = line[match.end():].strip()
+                break
+        if team is None:
+            raise ValueError("Unrecognized team in NBA injury report")
+        if "NOTYETSUBMITTED" in line.upper().replace(" ", ""):
+            team = None
+            reason_prefix = ""
+            continue
+        player = PLAYER.match(line)
+        if not player:
+            # Wrapped reasons straddle the player line in the official PDF.
+            if "," in line:
+                raise ValueError("Unrecognized NBA injury row")
+            if line and records and records[-1]["team_id"] == team:
+                records[-1]["reason"] = (records[-1]["reason"] + " " + line).strip()
+            continue
+        complete.add(team)
+        reason = (reason_prefix + " " + line[player.end():]).strip()
+        reason_prefix = ""
+        records.append({
+            "team_id": team,
+            "player_name": f"{player['first'].strip()} {player['last'].replace(',', '').strip()}",
+            "status": player["status"], "reason": reason,
+        })
+    for record in records:
+        if match := LIMIT.search(record["reason"]):
+            record["minutes_limit"] = int(match[1])
+        if re.search(r"two[- ]way", record["reason"], re.I):
+            record["assignment"] = "TWO_WAY"
+    return records, sorted(complete)
+
+
+def parse_pdf(content, game_date):
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    if not content.startswith(b"%PDF-"):
+        raise ValueError("Invalid NBA injury PDF")
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        created = reader.metadata.creation_date if reader.metadata else None
+        pages = []
+        for page in reader.pages:
+            lines = page.extract_text(extraction_mode="layout").splitlines()
+            # NBA draws pages bottom-up. Use header position to detect a change.
+            if any(REPORT_TIME.search(line) for line in lines[len(lines) // 2:]):
+                lines.reverse()
+            pages.extend(lines)
+    except (PyPdfError, OSError, IndexError, OverflowError, RecursionError) as exc:
+        raise ValueError("Invalid NBA injury PDF") from exc
+    text = "\n".join(pages)
+    label = REPORT_TIME.search(text)
+    if not label:
+        raise ValueError("Missing official report publication time")
+    printed = "".join(label[1].split())
+    published = datetime.strptime(printed, "%m/%d/%y%I:%M%p").replace(tzinfo=EASTERN)
+    # File creation can follow the nominal report minute by several seconds.
+    if created and created.tzinfo:
+        published = max(created, published)
+    if date.fromisoformat(game_date).strftime("%m/%d/%Y") not in text:
+        return None
+    records, complete = _parse_official_injury_text(text, game_date)
+    return {"game_date": game_date, "published_at": published, "records": records,
+            "complete_teams": complete}
+
+
+def official_injury_snapshot(game_date, report_at=None):
+    """Try four recent slots, or request one specified archive slot exactly."""
+    day = date.fromisoformat(game_date)
+    now = utc_now().astimezone(EASTERN)
+    slot = min(now, datetime.combine(day, datetime.max.time(), EASTERN))
+    slot = slot.replace(minute=slot.minute // 15 * 15, second=0, microsecond=0)
+    if report_at is not None:
+        slot = report_at.astimezone(EASTERN)
+        if (slot > now or slot.minute % 15 or slot.second or slot.microsecond
+                or not day - timedelta(days=1) <= slot.date() <= day):
+            raise ValueError("Expected a past quarter-hour slot on the game day or previous day Eastern")
+    for offset in range(1 if report_at is not None else 4):
+        candidate = slot - timedelta(minutes=offset * 15)
+        if candidate.date() < day - timedelta(days=1):
+            break
+        url = PDF_URL.format(candidate)
+        try:
+            content, _ = get_bytes(url, headers=HEADERS, attempts=1, timeout=10)
+        except FeedError as exc:
+            if getattr(getattr(exc.__cause__, "response", None), "status_code", None) in (403, 404):
+                continue
+            raise
+        fetched = utc_now()
+        payload = parse_pdf(content, game_date)
+        if payload is not None:
+            payload["_artifact"] = {"source_url": url, "content": content,
+                                    "parser_version": "nba_official_pdf_v2"}
+            return payload, fetched
+    raise FeedError("No official NBA injury report for this slate in the requested slots")
+
+
+def parse_lineups(payload, game_date, fetched):
+    """Read pregame entries only. All players may say Confirmed, including the bench."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("games"), list):
+        raise ValueError("Malformed NBA lineup response")
+    starters, roster = [], []
+    for game in payload["games"]:
+        if game.get("gameStatus") != 1:
+            continue
+        # gameStatus can lag behind scheduled tip. Ignore postponed, delayed,
+        # and ambiguous entries as well as those whose listed tip has passed.
+        label = game.get("gameStatusText", "")
+        if not re.fullmatch(r"\d{1,2}:\d{2} [ap]m ET", label, re.I):
+            continue
+        tip = datetime.strptime(f"{game_date} {label}", "%Y-%m-%d %I:%M %p ET")
+        if fetched >= tip.replace(tzinfo=EASTERN):
+            continue
+        if not re.fullmatch(r"\d{10}", str(game["gameId"])):
+            raise ValueError("Invalid NBA game ID")
+        if team_id(game["homeTeam"]["teamId"]) == team_id(game["awayTeam"]["teamId"]):
+            raise ValueError("Identical home and away teams")
+        for side in ("homeTeam", "awayTeam"):
+            team = game[side]
+            tid = team_id(team["teamId"])
+            for player in team.get("players") or []:
+                if team_id(player["teamId"]) != tid:
+                    raise ValueError("Player and lineup team IDs disagree")
+                fields = {
+                    "team_id": tid, "player_id": f"nba:{player['personId']}",
+                    "player_name": player["playerName"], "game_id": f"nba:{game['gameId']}",
+                }
+                roster.append({**fields, "status": player.get("rosterStatus")})
+                if player.get("position") and player.get("rosterStatus") == "Active":
+                    starters.append({**fields, "status": player.get("lineupStatus")})
+    if not roster:
+        raise FeedError("No pregame NBA lineup records for this slate")
+    # No timezone on player timestamps, and no claim of roster completeness.
+    return {kind: {"game_date": game_date, "published_at": None, "records": rows}
+            for kind, rows in (("rosters", roster), ("lineups", starters))}
+
+
+def nba_daily_lineups_snapshot(game_date):
+    url = LINEUP_URL.format(date.fromisoformat(game_date))
+    payload, content, _ = get_json_with_metadata(url, headers=HEADERS, attempts=2, timeout=10)
+    fetched = utc_now()
+    snapshots = parse_lineups(payload, game_date, fetched)
+    for snapshot in snapshots.values():
+        snapshot["_artifact"] = {"source_url": url, "content": content,
+                                 "parser_version": "nba_daily_lineups_v3"}
+    return snapshots, fetched

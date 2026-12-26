@@ -18,3 +18,4 @@ jobs:
       - run: python -m unittest discover -s Tests -v
       - run: python scripts/check_feature_alignment.py --dataset dataset_pregame
       - run: python -m src.forecast.train
+      - run: python scripts/feature_heatmap.py --years 2025 --draws 100

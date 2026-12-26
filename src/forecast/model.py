@@ -11,7 +11,15 @@ def offset(frame, name):
 
 
 def fit(frame, y, name, penalty):
-    columns = SCHEMAS[name]
+    return _fit(frame, y, name, penalty, SCHEMAS[name])
+
+
+def refit_variant(train, y, test, name, penalty, columns):
+    """Score a research-only feature subset without changing the deployment schema."""
+    return _predict(test, _fit(train, y, name, penalty, list(columns)))
+
+
+def _fit(frame, y, name, penalty, columns):
     x = frame[columns].to_numpy()
     y = np.asarray(y, dtype=float)
     if not len(x) or set(y) != {0, 1}:
@@ -38,6 +46,11 @@ def predict(frame, model):
     name, columns = model["name"], model["columns"]
     if name not in SCHEMAS or columns != SCHEMAS[name]:
         raise ValueError("Incompatible forecast schema")
+    return _predict(frame, model)
+
+
+def _predict(frame, model):
+    name, columns = model["name"], model["columns"]
     x = frame[columns].to_numpy()
     mean, scale, weights = (np.asarray(model[k], dtype=float) for k in ("mean", "scale", "weights"))
     if (mean.shape != (len(columns),) or scale.shape != mean.shape or (scale <= 0).any()

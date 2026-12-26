@@ -45,6 +45,19 @@ python main.py --settle
 
 Each book, matchup, day and model keeps its first observation, including passes. Timestamps record local retrieval. Provider publication times are unknown. The paper rule risks one unit on the higher estimated moneyline return when it reaches 2% per unit. Settlement uses the original price and a matching local final. Games missing a final or rescheduled to another date remain open. Results across books may overlap. The ignored `Data/paper.sqlite` file stays local.
 
+## Multi-book prices, player reports and feature importance
+
+```bash
+python -m src.forecast.capture
+python -m src.markets coverage --day 2026-12-25
+python -m src.Players.ingest --season 2026-27
+python scripts/feature_heatmap.py
+```
+
+The opt-in capture command records one Eastern slate across available books and joins official NBA injury and lineup reports. It keeps a separate paper control with delayed price checks. Partial coverage returns a nonzero exit code and preserves successful observations. See the [collection and replay guide](docs/CAPTURE.md) for scheduling, diagnostics and historical cutoffs.
+
+Open `Data/Backtests/feature-importance/heatmap.html` after running the last command. It compares current inputs and candidate groups across four chronological seasons, with CSVs for further analysis. Use `--years 2024 2025` to select season start years or `--out PATH` to choose a directory. The [research plan](docs/BETTING_RESEARCH_PLAN.md) explains the single qualifying bet, feature tests and open experiments. New observations stay local and do not affect the deployed model.
+
 ## Refresh and reproduce
 
 ```bash
