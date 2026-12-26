@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import sqlite3
 import tempfile
@@ -56,6 +58,31 @@ class TestForecast(unittest.TestCase):
                 con.execute(f'CREATE TABLE "{name}" AS SELECT "Boston Celtics" TEAM_NAME, ? GP', (gp,))
             self.assertEqual(recent_games(con, date(2026, 12, 25), dates, date(2026, 10, 20)),
                              {"Boston Celtics": 2})
+
+    def test_manual_prompts_leave_stdout_for_json(self):
+        stdout, stderr = StringIO(), StringIO()
+        schedule = [(self.game["home_team"], self.game["away_team"], self.now + timedelta(hours=2))]
+        with patch.object(live, "datetime", wraps=datetime) as clock, \
+                patch.object(live, "schedule", return_value=schedule), \
+                patch("sys.stdin", StringIO("-125\n110\n220.5\n")), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            clock.now.return_value = self.now
+            rows = live.board(["manual"], self.now)
+            print(json.dumps(rows))
+        self.assertEqual(json.loads(stdout.getvalue())["manual"][0]["total"], 220.5)
+        self.assertIn("moneyline", stderr.getvalue())
+
+    def test_live_market_eligibility(self):
+        for change in [dict(market_status={"moneyline": {"book": "suspended"}}),
+                       dict(provider_time={"book": "2026-12-25T22:54:59Z"}),
+                       dict(provider_time="2026-12-25T23:00:01Z"), dict(provider_time="invalid"),
+                       dict(home_ml={"book": -125, "BOOK": -124})]:
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.quotes(**change)
+        self.assertEqual(self.quotes(status=""), [])
+        row = self.quotes(home_score="0", provider_time="2026-12-25T22:55:00Z",
+                          market_status={"total": {"book": "suspended"}})[0]
+        self.assertIsNone(row["total"])
 
     def test_bundle_roundtrip_missing_line_and_no_outcome_dependency(self):
         day = date(2026, 12, 25)

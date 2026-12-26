@@ -2,8 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 import json
-import re
 import sqlite3
+import sys
 
 import pandas as pd
 
@@ -12,8 +12,9 @@ from src.Utils.Data_Validation import canonical_team, select_odds_table, quote_i
 from src.Utils.Dictionaries import team_index_current
 from src.Utils.Expected_Value import no_vig
 from src.Utils.rest import recent_games
+from src.markets.normalize import event_status, forecast_prices
 from . import BUNDLE, EASTERN, ODDS, ROOT
-from .features import build, valid_total
+from .features import build
 from .model import predict
 from .train import signal
 
@@ -40,6 +41,11 @@ def season_for(day):
     return config, key, season
 
 
+def _prompt(label):
+    print(label, file=sys.stderr, end="", flush=True)
+    return input()
+
+
 def board(books, now):
     day = now.astimezone(EASTERN).date()
     _, _, season = season_for(day)
@@ -49,9 +55,9 @@ def board(books, now):
         for home, away, tip in scheduled:
             if tip > datetime.now(timezone.utc) and home in team_index_current and away in team_index_current:
                 games.append(dict(home_team=home, away_team=away, date=tip.isoformat(), status="scheduled",
-                                  home_ml={"manual": input(f"{home} moneyline: ")},
-                                  away_ml={"manual": input(f"{away} moneyline: ")},
-                                  total={"manual": input("Total (blank if unavailable): ")}))
+                                  home_ml={"manual": _prompt(f"{home} moneyline: ")},
+                                  away_ml={"manual": _prompt(f"{away} moneyline: ")},
+                                  total={"manual": _prompt("Total (blank if unavailable): ")}))
     else:
         games = scoreboard(day)
     observed = datetime.now(timezone.utc)
@@ -69,26 +75,21 @@ def quotes(games, books, now, scheduled):
             home, away = (canonical_team(game[k]) for k in ("home_team", "away_team"))
         except (ValueError, KeyError, TypeError):
             continue
-        status = str(game.get("status", "")).strip().lower()
-        scheduled_time = re.fullmatch(r"\d{1,2}:\d{2}\s*(am|pm)( et)?", status)
         if (tip.tzinfo is None or tip <= now or tip.astimezone(EASTERN).date() != now.astimezone(EASTERN).date()
                 or home == away or home not in team_index_current or away not in team_index_current
-                or (not scheduled_time and status not in {"", "scheduled", "pre-game", "pregame",
-                                                           "not started", "pre", "upcoming"})
-                or game.get("home_score") or game.get("away_score")):
+                or event_status(game)[0] != "scheduled"):
             continue
         if (home, away) in seen:
             raise ValueError("Conflicting sportsbook games")
         seen.add((home, away))
+        prices = forecast_prices(game, now, tip)
         for book in books:
-            try:
-                hp, ap = (float(game[k][book]) for k in ("home_ml", "away_ml"))
-                fair = no_vig(hp, ap)
-            except (TypeError, ValueError, KeyError):
+            key = book.strip().lower()
+            if key not in prices:
                 continue
-            line = (game.get("total") or {}).get(book)
-            result[book].append(dict(home=home, away=away, home_odds=hp, away_odds=ap, fair=fair,
-                                     total=float(line) if valid_total(line) else None,
+            hp, ap, line = prices[key]
+            result[book].append(dict(home=home, away=away, home_odds=hp, away_odds=ap,
+                                     fair=no_vig(hp, ap), total=line,
                                      tip=tip.isoformat(), observed=now.isoformat(), book=book))
     if seen or any(tip > now for _, _, tip in scheduled):
         # The provider also returns [] on network errors. Never report an
