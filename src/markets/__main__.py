@@ -5,11 +5,12 @@ from datetime import date, datetime, timezone
 import json
 
 from . import DB_PATH, collect, connect, coverage, pilot, replay
+from .movement import movement
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    views = {"coverage": coverage, "pilot": pilot, "replay": replay}
+    views = {"coverage": coverage, "pilot": pilot, "replay": replay, "movement": movement}
     parser.add_argument("action", choices=("collect", *views))
     parser.add_argument("--day", type=date.fromisoformat, required=True, help="Eastern date YYYY-MM-DD")
     parser.add_argument("--db", default=DB_PATH)

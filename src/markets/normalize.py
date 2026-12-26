@@ -105,17 +105,22 @@ def quote_rows(game, received, event_status, tip):
                 yield book, market, "full_game", side, line, price, provider, status
 
 
-def forecast_prices(game, received, tip, max_age_seconds=300):
+def forecast_prices(game, received, tip, max_age_seconds=300, *, include_spread=False):
     """Screen scheduled games by the same market rules used for archived quotes."""
-    prices, totals = {}, {}
+    prices, totals, spreads = {}, {}, {}
     for book, market, _, side, line, price, provider, status in quote_rows(
             game, stamp(received), "scheduled", stamp(tip)):
         if provider and (received - utc(provider)).total_seconds() > max_age_seconds:
             continue
         if market == "moneyline" and status == "open":
             prices.setdefault(book, {})[side] = price
+        elif market == "spread" and status == "open" and side == "home":
+            spreads[book] = line
         # The forecast needs a total line, even when no over/under payouts are
         # quoted. This does not qualify the pair for betting or settlement.
         elif market == "total" and status in {"open", "invalid_prices"} and valid_total(line):
             totals[book] = line
-    return {book: (pair["home"], pair["away"], totals.get(book)) for book, pair in prices.items()}
+    result = {book: (pair["home"], pair["away"], totals.get(book)) for book, pair in prices.items()}
+    if include_spread:
+        return {book: (*pair, spreads.get(book)) for book, pair in result.items()}
+    return result

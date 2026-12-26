@@ -19,7 +19,7 @@ def _latest(con, day, as_of):
 def _pairs(con, event, as_of, max_age):
     pairs = defaultdict(dict)
     for row in con.execute("""SELECT * FROM quotes
-            WHERE request_id=? AND game_id=? AND status='open' ORDER BY book, market""",
+            WHERE request_id=? AND game_id=? AND period='full_game' AND status='open' ORDER BY book, market""",
             (event["request_id"], event["game_id"])):
         pairs[row["book"], row["market"]][row["side"]] = row
     for (book, market), pair in pairs.items():
@@ -27,9 +27,12 @@ def _pairs(con, event, as_of, max_age):
         if left not in pair or right not in pair:
             continue
         row = pair[left]
+        if row["received_at"] != event["received_at"] or any(
+                row[k] != pair[right][k] for k in ("received_at", "provider_time", "source_hash")):
+            continue
         price_time = utc(row["provider_time"] or row["received_at"])
         age = (as_of - price_time).total_seconds()
-        if 0 <= age <= max_age:
+        if price_time <= utc(row["received_at"]) and 0 <= age <= max_age:
             quote = {k: row[k] for k in ("book", "market", "period", "line", "received_at",
                                          "provider_time", "source_hash")}
             quote["age_seconds"] = age

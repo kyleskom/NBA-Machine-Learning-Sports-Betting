@@ -51,6 +51,57 @@ class PlayerImpactTests(unittest.TestCase):
                                  pid, round(minutes * (48 + 5 * overtime) / 48), pts, source))
         self.db.commit()
 
+    def add_boxes(self):
+        for i in range(18):
+            self.add(i, with_star=i % 3 != 0)
+        self.db.executescript("""
+            ALTER TABLE player_game_logs ADD COLUMN FGA REAL DEFAULT 16;
+            ALTER TABLE player_game_logs ADD COLUMN FTA REAL DEFAULT 2;
+            ALTER TABLE player_game_logs ADD COLUMN OREB REAL DEFAULT 1;
+            ALTER TABLE player_game_logs ADD COLUMN TOV REAL DEFAULT 2;
+            ALTER TABLE player_game_logs ADD COLUMN FETCHED_AT TEXT DEFAULT '2024-01-14T18:00:00.000000+00:00';
+        """)
+
+    def test_offense_and_defense_match_joint_adjusted_regression(self):
+        self.add_boxes()
+        archive = impact._read(self.path, self.day(18), two_way=True)
+        monday = self.day(14).toordinal()
+        beta, _ = impact._fit(archive, monday)
+        # Independent dense solve using two rows per game and separate intercepts.
+        x = archive.exposures[:14].toarray()
+        home, away = x.clip(min=0), (-x).clip(min=0)
+        design = np.block([[home, -away], [away, -home]])
+        design = np.column_stack([np.repeat(np.eye(2), 14, axis=0), design])
+        scores = self.db.execute("""
+            SELECT SUM(PTS) FROM player_game_logs WHERE GAME_ID < 14
+            GROUP BY HOME_AWAY, GAME_ID ORDER BY HOME_AWAY DESC, GAME_ID
+        """)
+        y = np.array([points for points, in scores]) * 100 / (6 * (16 + .44 * 2 - 1 + 2))
+        weights = np.tile(np.exp2((archive.dates[:14] - monday) / impact.HALF_LIFE), 2)
+        gram = design.T @ (weights[:, None] * design)
+        gram[2:, 2:] += np.eye(2 * len(beta)) * impact.PENALTY
+        expected = np.linalg.solve(gram, design.T @ (weights * y))[2:]
+        np.testing.assert_allclose(beta, expected.reshape(2, -1).T, atol=1e-7)
+
+    def test_two_way_cutoffs_orientation_and_missing_data(self):
+        self.add_boxes()
+        rows = self.rows(17, 14, 15)
+        rows.index = [2, 5, 5]
+        x = impact.build_two_way(rows, self.path)
+        self.assertEqual(x.index.tolist(), [2, 5, 5])
+        self.assertTrue(x.impact_offense.gt(0).all())
+        flipped = impact.build_two_way(rows.assign(Home="BOS", Away="ATL"), self.path)
+        np.testing.assert_allclose(flipped, x * [-1, -1, 1, 1])
+        early = impact.build_two_way(rows, self.path, observed="2024-01-14T17:59:59Z")
+        self.assertFalse(early.to_numpy().any())
+        on_time = impact.build_two_way(rows, self.path, observed="2024-01-14T18:00:00Z")
+        pd.testing.assert_frame_equal(x, on_time)
+        self.db.execute("UPDATE player_game_logs SET PTS=200, MIN=3 WHERE GAME_ID>=14 AND PLAYER_ID='ATL0'")
+        self.db.commit()
+        after = impact.build_two_way(rows, self.path)
+        pd.testing.assert_series_equal(x.iloc[1], after.iloc[1])
+        self.assertNotAlmostEqual(x.iloc[0].impact_offense, after.iloc[0].impact_offense)
+
     def test_sparse_fit_matches_dense_with_unpenalized_home_advantage(self):
         for i in range(15):
             self.add(i, with_star=i % 3 != 0, overtime=int(i == 0))

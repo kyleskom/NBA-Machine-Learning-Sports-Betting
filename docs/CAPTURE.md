@@ -42,6 +42,7 @@ Remove the LaunchAgent with `python scripts/manage_capture.py remove`. Saved dat
 ```bash
 python -m src.forecast.capture --day 2026-12-25 --as-of 2026-12-25T20:15:00-05:00
 python -m src.markets replay --day 2026-12-25 --as-of 2026-12-25T20:15:00-05:00
+python -m src.markets movement --day 2026-12-25 --as-of 2026-12-25T20:30:00-05:00
 python -m src.markets coverage --day 2026-12-25
 python -m src.markets pilot --day 2026-12-25
 ```
@@ -51,6 +52,14 @@ These views use local receipts only. Replay takes an offset-aware ISO timestamp.
 - Each full-game pair requires matching sides, book and line, valid American prices and a pregame status. A later missing, failed, suspended or incomplete observation invalidates old prices. Tip revisions are retained. Cross-date links require the same ordered teams and an explicit match number or provider ID.
 - The pinned scraper combines feeds internally and usually omits event IDs, price publication times and suspension indicators. We save its returned JSON. Receipt time is the fallback for price age. A repeated quote does not prove the book was accepting bets. The schedule is a local reference and may lag postponements.
 - Window counts use the latest observation no later than each cutoff. The default maximum age is 300 seconds. The markets-only pilot command is a rolling diagnostic. Use scheduler status for the fixed prospective cohort. The diagnostic tests whether three distinct moneyline books were simultaneously available at 30 minutes for at least 80% of games across 14 completed scheduled slates. Unobserved dates count against coverage. Book names alone do not establish independent pricing.
+
+### Inspect pregame line movement
+
+`movement` compares the first valid recorded pair for each book and market with its latest eligible pair at the requested cutoff. The first observation may come after a sportsbook opened. Both prices must refer to the same game, tip time, market and book. The earlier pair must have been fresh when recorded. The latest pair must pass normal replay checks at the decision. A repeated provider timestamp cannot establish a second observation.
+
+Each game lists the contributing books, receipt times and changes. The features are medians of within-book changes. A positive moneyline change means a higher no-vig home probability, with 0.02 representing two percentage points. Spread change uses the signed home handicap, so moving from −2.5 to −3.5 gives −1. Total change uses points. A book count of zero means no comparison was possible. A nonzero count and zero change mean the observed median was unchanged.
+
+The December 25 sample has no usable pregame pairs. The `2026/major` odds archive lacks receipt times and its consensus file lacks individual sportsbook prices. Neither can establish movement at an earlier decision. Spread evaluation requires both prices and a signed line observed together. Any accompanying no-vig probability comes from that same book and receipt.
 
 ## Inspect the separate paper control
 
