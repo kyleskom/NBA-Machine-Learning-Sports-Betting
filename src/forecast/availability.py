@@ -1,4 +1,4 @@
-"""Historical report replay for research. Publication time does not imply live receipt."""
+"""Project historical and live rotations. Publication time does not imply live receipt."""
 from collections import defaultdict, deque
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
@@ -23,24 +23,28 @@ SQL = """
     SELECT GAME_DATE, TEAM_ID, SEASON, PLAYER_ID, PLAYER_NAME, MIN, PTS, AST, FG3A
       FROM player_game_logs JOIN player_game_finals USING (game_id)
       WHERE SOURCE='nba' AND GAME_DATE BETWEEN ? AND ? AND coalesce(DID_NOT_PLAY,0)=0
-      ORDER BY GAME_DATE, TEAM_ID, PLAYER_ID
 """
+ORDER = " ORDER BY GAME_DATE, TEAM_ID, PLAYER_ID"
 
 
 def cutoff(day):
     return datetime.combine(date.fromisoformat(day), time(16, 45), EASTERN)
 
 
-def reports_as_published(con):
+def reports_as_published(con, observed=None):
     snapshots = {}
+    condition, params = "", ()
+    if observed is not None:
+        condition = " AND game_date=? AND fetched_at<=?"
+        params = (observed.astimezone(EASTERN).date().isoformat(), timestamp(observed))
     for day, published, effective, received, teams, records, digest in con.execute("""
         SELECT game_date, published_at, effective_at, fetched_at, complete_teams, records, content_sha256
         FROM player_report_snapshots
         WHERE kind='injuries' AND source='nba_official_pdf' AND published_at IS NOT NULL
-        ORDER BY published_at, fetched_at, snapshot_id
-    """):
-        decision = cutoff(day)
-        if not timestamp(decision - timedelta(minutes=15)) <= published <= timestamp(decision):
+    """ + condition + " ORDER BY published_at, fetched_at, snapshot_id", params):
+        decision = observed or cutoff(day)
+        age = timedelta(minutes=15 if observed is None else 60)
+        if not timestamp(decision - age) <= published <= timestamp(decision):
             continue
         if effective > timestamp(decision) or received < published:
             continue
@@ -159,17 +163,28 @@ def minute_errors(actual, before, after):
     return dict(players=len(ids), baseline_error=absolute(before), adjusted_error=absolute(after))
 
 
-def build_reports(rows, schedule, players, reports):
+def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=True):
+    """Share the projection code. Live rows require both publication and actual receipt."""
+    if observed is not None:
+        evaluate = False
+        if set(rows.Date) != {observed.astimezone(EASTERN).date().isoformat()}:
+            raise ValueError("Live reports require a single current Eastern slate")
     tips = scheduled_tips(schedule)
     with closing(sqlite3.connect(Path(reports).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        snapshots = reports_as_published(db)
+        snapshots = reports_as_published(db, observed)
+    if not snapshots and observed is not None:
+        return pd.DataFrame(), rows.assign(status="missing or stale report"), pd.DataFrame(), pd.DataFrame()
     if not snapshots:
         raise ValueError("No usable afternoon reports")
     first = (date.fromisoformat(min(snapshots)) - timedelta(days=60)).isoformat()
     history, affiliation = defaultdict(lambda: deque(maxlen=10)), {}
     vectors, audit, rotations, player_rows = {}, [], [], []
     with closing(sqlite3.connect(Path(players).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        stream = groupby(db.execute(SQL, (first, rows.Date.max())), key=lambda r: r[0])
+        query, params = SQL, (first, rows.Date.max())
+        if observed is not None:
+            query += " AND FETCHED_AT <= ? AND GAME_DATE < ?"
+            params = (*params, timestamp(observed), rows.Date.max())
+        stream = groupby(db.execute(query + ORDER, params), key=lambda r: r[0])
         upcoming = next(stream, None)
         for day, slate in rows[rows.Date >= min(snapshots)].groupby("Date", sort=True):
             ordinal = date.fromisoformat(day).toordinal()
@@ -180,14 +195,15 @@ def build_reports(rows, schedule, players, reports):
                     history[team].append((date.fromisoformat(played).toordinal(), season, squad))
                     affiliation.update(dict.fromkeys(squad, team))
                 upcoming = next(stream, None)
+            decision = observed or cutoff(day)
             projections = []
             for game in slate.itertuples():
                 h, a = team_id(game.Home), team_id(game.Away)
                 tip = tips.get((day, h, a))
-                info = dict(Date=day, Home=game.Home, Away=game.Away, cutoff=timestamp(cutoff(day)),
+                info = dict(Date=day, Home=game.Home, Away=game.Away, cutoff=timestamp(decision),
                             tip=timestamp(tip) if tip else None)
                 audit.append(info)
-                if not tip or tip < cutoff(day) + timedelta(minutes=30):
+                if not tip or tip < decision + timedelta(minutes=30):
                     info["status"] = "missing or early tip"
                     continue
                 if day not in snapshots:
@@ -202,10 +218,13 @@ def build_reports(rows, schedule, players, reports):
                 if home is None or away is None:
                     info["status"] = "insufficient rotation or unresolved status"
                     continue
-                info.update(status="eligible", matched=home[3] + away[3], listed=len(listed[h]) + len(listed[a]))
+                info.update(status="eligible", matched=home[3] + away[3], listed=len(listed[h]) + len(listed[a]),
+                            home_gap=ordinal - history[h][-1][0], away_gap=ordinal - history[a][-1][0])
                 vectors[game.Index] = np.r_[home[0] - away[0], home[0] + away[0]]
                 projections.extend([(h, home), (a, away)])
             # Read the target rotation only AFTER both teams' features have been frozen.
+            if not evaluate:
+                continue
             actual = {}
             if upcoming and upcoming[0] == day:
                 records = list(upcoming[1])

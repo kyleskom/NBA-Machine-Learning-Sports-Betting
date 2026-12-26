@@ -118,3 +118,64 @@ class TestReplay(unittest.TestCase):
         with patch("scripts.backfill_injury_reports.nba.get_bytes", side_effect=FeedError("Offline")):
             with self.assertRaises(FeedError):
                 recover(self.db, self.day - timedelta(days=1))
+
+    def test_live_uses_quote_cutoff_and_matches_archive_features(self):
+        self.logs.execute("ALTER TABLE player_game_logs ADD COLUMN FETCHED_AT TEXT")
+        self.logs.execute("UPDATE player_game_logs SET FETCHED_AT='2025-11-14T14:00:00.000000+00:00'")
+        self.logs.commit()
+        decision = pd.Timestamp("2025-11-14T21:45:00Z")
+
+        def live(at=decision):
+            return av.build_reports(self.rows, self.schedule, self.players, self.reports, observed=at)
+
+        self.save()
+        self.assertTrue(live()[0].empty)  # downloaded the following season
+        import_report(self.db, self.payload(), "injuries", "nba_official_pdf", "2025-11-14T21:31:00Z")
+        historical = self.build()[0]
+        extra, info, errors, players = live()
+        pd.testing.assert_frame_equal(historical, extra)
+        self.assertTrue(errors.empty and players.empty)
+        self.assertEqual(info.iloc[0].status, "eligible")
+        self.assertTrue(live(decision + timedelta(hours=1))[0].empty)
+        self.logs.execute("UPDATE player_game_logs SET FETCHED_AT='2025-11-14T22:00:00.000000+00:00'")
+        self.logs.commit()
+        self.assertTrue(live()[0].empty)
+
+    def test_injury_forecast_applies_per_game_and_preserves_missing_total(self):
+        import json
+        from src.forecast import injuries
+        from src.forecast.features import SCHEMAS
+        from src.forecast.train import signal
+
+        def model(name):
+            cols = SCHEMAS[name]
+            return dict(name=name, columns=cols, mean=[0.] * len(cols), scale=[1.] * len(cols),
+                        weights=[.35] + [0.] * len(cols))
+
+        path = self.players.parent / "forecast.json"
+        bundle = dict(version=1, through="2025-11-13", data_sha256="abc",
+                      moneyline=model("injury_moneyline"), totals=model("injury_total"))
+        path.write_text(json.dumps(bundle))
+        row = dict(home="BOS", away="NYK", observed="2025-11-14T21:45:00Z", tip="2025-11-15T00:00:00Z",
+                   total=None, home_odds=-110, away_odds=-110, model="control", decision="PASS",
+                   home_probability=.5, over_probability=None)
+        frame = pd.DataFrame({"Days-Rest-Home": [1, 1], "Days-Rest-Away": [1, 1]})
+        info = pd.DataFrame([dict(status="eligible", home_gap=1, away_gap=1, published="published",
+                                  fetched="fetched", matched=2, digest="test"),
+                             dict(status="missing report")])
+        extra = pd.DataFrame(0., index=[0], columns=injuries.COLUMNS)
+        inputs = pd.DataFrame(0., index=[0], columns=SCHEMAS["injury_moneyline"])
+        with patch.object(av, "build_reports", return_value=(extra, info, None, None)), \
+                patch.object(injuries, "inputs", return_value=inputs):
+            first, second = injuries.apply([row, row], frame, self.day, path=self.players, bundle_path=path)
+            self.assertGreater(first["home_probability"], .5)
+            self.assertEqual(first["paper_side"], signal(first["home_probability"], -110, -110))
+            self.assertIsNone(first["over_probability"])
+            self.assertEqual(first["decision"], "PASS")
+            self.assertEqual(second, dict(row, injury_status="missing report"))
+            frame.loc[0, "Days-Rest-Home"] = 0
+            stale = injuries.apply([row, row], frame, self.day, path=self.players, bundle_path=path)
+            self.assertEqual(stale[0]["model"], "control")
+        path.write_text(json.dumps(dict(bundle, through=str(self.day))))
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            injuries.apply([row], frame, self.day, path=self.players, bundle_path=path)

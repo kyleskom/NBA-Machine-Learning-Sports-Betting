@@ -7,7 +7,7 @@ from .features import SCHEMAS
 
 
 def offset(frame, name):
-    return frame.market.to_numpy() if name in ("calibration", "moneyline") else np.zeros(len(frame))
+    return frame.market.to_numpy() if name in ("calibration", "moneyline", "injury_moneyline") else np.zeros(len(frame))
 
 
 def fit(frame, y, name, penalty):

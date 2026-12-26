@@ -3,11 +3,14 @@ import numpy as np
 import pandas as pd
 
 from src.Utils.Expected_Value import no_vig
+from .availability import COLUMNS as REPORT
 
 TEAM = ["net", "win", "efg", "turnovers", "free_throws", "boards", "rest", "b2b"]
 MONEY = ["market", "market_tail", *TEAM]
 TOTAL = ["line", "scoring_gap", "pace", "shot_mix", "fatigue", "imbalance"]
-SCHEMAS = {"team": TEAM, "calibration": ["market"], "moneyline": MONEY,
+REPORT_TOTAL = [c + "_sum" for c in REPORT]
+SCHEMAS = {"injury_moneyline": MONEY + REPORT, "injury_total": TOTAL + REPORT_TOTAL,
+           "team": TEAM, "calibration": ["market"], "moneyline": MONEY,
            "total": TOTAL, "intercept": []}
 
 

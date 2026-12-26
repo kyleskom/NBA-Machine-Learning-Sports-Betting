@@ -54,7 +54,7 @@ These views use local receipts only. Replay takes an offset-aware ISO timestamp.
 
 ## Inspect the separate paper control
 
-Only today's fresh moneylines can generate a signal. Each book gets the existing forecast using its own no-vig price. The highest estimated return across books and sides must reach 2%. This policy is a new comparison for research. The original single-book control remains available. Player reports are recorded as evidence and have no effect on probabilities yet.
+Only today's fresh moneylines can generate a signal. Each book gets the existing forecast using its own no-vig price. The highest estimated return across books and sides must reach 2%. This policy is a new comparison for research. The original single-book control remains available. This capture control stores player reports as evidence and keeps its original probabilities. The separate [optional CLI injury model](../README.md#optional-injury-forecast) can score covered games using the same local reports.
 
 One signal per game under `same-book-ml-2pct-v1` is allowed. The scheduler rechecks automatically. In manual mode, **run the combined command again 30–120 seconds after a signal** to observe the simulated fill. A recheck must see the same book and side at equal or better payout before tip. An earlier eligible recheck cannot be skipped. A worse price, unavailable market, expired signal or schedule change voids the simulation when next checked. A filled ticket settles for one unit of risk on a matching final from a later capture. Missing finals leave tickets open. These timing and fill assumptions are experimental.
 
