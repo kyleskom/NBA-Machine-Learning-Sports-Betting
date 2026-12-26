@@ -152,7 +152,7 @@ def match_frame(rows, day):
     return pd.DataFrame(data)
 
 
-def forecast(rows, day, bundle):
+def forecast(rows, day, bundle, *, injuries=False):
     if (bundle["version"] != 1 or bundle["through"] >= day.isoformat()
             or bundle["moneyline"]["name"] not in ("calibration", "moneyline")
             or bundle["totals"]["name"] not in ("intercept", "total")):
@@ -165,19 +165,23 @@ def forecast(rows, day, bundle):
     totals = {}
     if valid.any():
         totals = dict(zip(frame.index[valid], predict(build(frame[valid]), bundle["totals"])))
-    return [dict(row, home_probability=float(p), over_probability=totals.get(i),
+    output = [dict(row, home_probability=float(p), over_probability=totals.get(i),
                  model="v1-" + bundle["data_sha256"][:12], decision="PASS",
                  paper_side=signal(p, row["home_odds"], row["away_odds"]))
             for i, (row, p) in enumerate(zip(rows, ml, strict=True))]
+    if injuries:
+        from .injuries import apply
+        return apply(output, frame, day)
+    return output
 
 
-def predict_all(books):
+def predict_all(books, *, injuries=False):
     now = datetime.now(timezone.utc)
     result = board(books, now)
     all_rows = [row for rows in result.values() for row in rows]
     if not all_rows:
         return result
-    output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()))
+    output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()), injuries=injuries)
     ready = datetime.now(timezone.utc)
     if any((ready - datetime.fromisoformat(row["observed"])).total_seconds() > 120 for row in output):
         raise RuntimeError("Refresh took too long. Retry for current prices.")
@@ -185,5 +189,5 @@ def predict_all(books):
             for book in result}
 
 
-def predict_today(sportsbook):
-    return predict_all([sportsbook])[sportsbook]
+def predict_today(sportsbook, *, injuries=False):
+    return predict_all([sportsbook], injuries=injuries)[sportsbook]

@@ -39,7 +39,7 @@ def main(args):
     if args.xgb or args.nn or args.A:
         legacy(args)
         return
-    rows = live.predict_today(args.odds)
+    rows = live.predict_today(args.odds, injuries=args.injuries)
     if args.record:
         print(f"New paper observations: {paper.record(rows)}")
     if args.json:
@@ -51,6 +51,11 @@ def main(args):
     for row in rows:
         p = row["home_probability"]
         print(f"{row['away']} @ {row['home']}  |  {args.odds}  |  {row['model']}")
+        if args.injuries:
+            if row["injury_status"] == "applied":
+                print(f"  NBA report {row['injury_published']} · {row['injury_players_matched']} rotation players matched")
+            else:
+                print(f"  Standard model · {row['injury_status']}")
         for side, prob in (("away", 1 - p), ("home", p)):
             odds = row[side + "_odds"]
             color = Fore.GREEN if prob >= .5 else Fore.CYAN
@@ -64,6 +69,7 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-odds", "--odds", default="manual", help="Sportsbook key or manual")
+    parser.add_argument("--injuries", action="store_true", help="Use the experimental NBA report model when covered")
     parser.add_argument("-xgb", action="store_true", help="Legacy XGBoost")
     parser.add_argument("-nn", action="store_true", help="Legacy neural network")
     parser.add_argument("-A", action="store_true", help="Both legacy models")
@@ -73,6 +79,8 @@ if __name__ == "__main__":
     mode.add_argument("--settle", action="store_true", help="Reconcile paper ledger with local finals")
     mode.add_argument("--json", action="store_true", help="Print structured forecasts")
     args = parser.parse_args()
+    if args.injuries and (args.settle or args.xgb or args.nn or args.A):
+        parser.error("--injuries applies to pregame forecasts only, outside legacy team-only mode")
     if args.xgb or args.nn or args.A:
         if args.record or args.settle or args.json:
             parser.error("Paper ledger and JSON require the default forecast model")

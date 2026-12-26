@@ -13,7 +13,7 @@ from src.Utils.Data_Validation import (
     canonical_team, read_table, selected_odds_tables, table_names, validate_games,
 )
 from src.Utils.Expected_Value import edge, net_odds
-from . import BUNDLE, ODDS, ROOT, EASTERN
+from . import BUNDLE, ODDS, ROOT, EASTERN, INJURY_BUNDLE
 from .features import build, market_probability
 from .model import fit, predict
 
@@ -114,15 +114,25 @@ def choose(rows, x, y, names):
     return (name, int(penalty)), scores
 
 
-def train(rows, skipped, through):
-    x = build(rows)
+def train(rows, skipped, through, *, injuries=False):
+    if injuries:
+        from .injuries import inputs
+        x = inputs(rows, rows)
+    else:
+        x = build(rows)
     y = rows["Home-Team-Win"].astype(int)
     over = (rows.Score > rows.OU).astype(int)
     settled = rows.Score != rows.OU
-    ml, ml_scores = choose(rows, x, y, ["calibration", "moneyline"])
-    total, total_scores = choose(rows[settled], x[settled], over[settled], ["total", "intercept"])
+    if injuries:
+        # Same fixed penalty as the matched report experiment. The injury
+        # archive starts after the default model's first validation season.
+        ml, total = ("injury_moneyline", 500), ("injury_total", 500)
+        ml_scores, total_scores = {}, {}
+    else:
+        ml, ml_scores = choose(rows, x, y, ["calibration", "moneyline"])
+        total, total_scores = choose(rows[settled], x[settled], over[settled], ["total", "intercept"])
     report = dict(validation_log_loss=dict(moneyline=ml_scores, totals=total_scores),
-                  validation_seasons=list(VALIDATION), excluded_bad_price=skipped,
+                  validation_seasons=[] if injuries else list(VALIDATION), excluded_bad_price=skipped,
                   minimum_ev=MIN_EDGE, stake_units=1, tests={})
     output = []
     for year in range(FIRST_TEST, int(rows.Date.max()[:4]) + 1):
@@ -172,12 +182,22 @@ def train(rows, skipped, through):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "Data/Backtests/forecast")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--injuries", action="store_true", help="Fit the experimental NBA report bundle")
     parser.add_argument("--through", type=date.fromisoformat,
                         default=datetime.now(EASTERN).date() - timedelta(days=1),
                         help="Last game day for the deployable fit, default yesterday Eastern")
     args = parser.parse_args()
-    bundle, report, predictions = train(*historical(), args.through)
+    if args.out is None:
+        args.out = INJURY_BUNDLE.parent if args.injuries else ROOT / "Data/Backtests/forecast"
+    rows, skipped = historical()
+    count = len(rows)
+    if args.injuries:
+        from .injuries import attach
+        rows = attach(rows)
+    bundle, report, predictions = train(rows, skipped, args.through, injuries=args.injuries)
+    if args.injuries:
+        report.update(excluded_missing_coverage=count - len(rows), report_mode="historical publication time")
     args.out.mkdir(parents=True, exist_ok=True)
     predictions.to_csv(args.out / "predictions.csv", index=False)
     for name, data in [(BUNDLE.name, bundle), ("evaluation.json", report)]:

@@ -16,7 +16,7 @@ python main.py                       # manually enter prices for upcoming games
 python -m flask --app Flask.app run
 ```
 
-The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. Player availability does not enter the models.
+The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. The default models use team and market inputs. The [optional injury forecast](#optional-injury-forecast) also uses official NBA reports.
 
 Books and coverage depend on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
 
@@ -84,6 +84,67 @@ The builder matches teams by canonical name and uses a strictly earlier snapshot
 - `OddsData.sqlite` reconciles the two 2023–24 tables and restores 768 additional games through June 13, 2026 from the repository's `2026/major` archive. All 554 overlapping games agreed on scores, both moneylines and the total. Older odds generally lack book identifiers and timestamps.
 - The built-in scraper supplied 74 FanDuel finals for December 15–25, including two on December 25. It returned no boards for October 20–December 14 or the missing late 2024 playoff date checked. No outside archive or imputed payout prices were used. Rerun the collector after games finish. A successful fetch does not guarantee a complete slate.
 - `dataset_pregame` contains 17,863 games. The default fit uses 17,852 after excluding nine suspect price pairs and two same-day finals. The latest eligible game was December 23. The totals fit excludes 182 more pushes. Older derived tables remain for reference and may contain same-day leakage.
+
+## Optional injury forecast
+
+Use the standard collector, dataset, training and prediction commands. This experimental CLI mode leaves the default forecast, website and legacy team models unchanged. It does not start a scheduled task. NBA injury data requires no API key.
+
+For a new installation, prepare the standard pregame table first. The commands below cover the historical UTC schedules included with this checkout. Review any quarantined games or missing reports. Both backfills preserve successful observations and signal partial coverage with a nonzero exit code.
+
+```bash
+python scripts/backfill_player_logs.py --first-year 2023 --last-year 2025
+python -m src.Players.ingest --season 2026-27
+python -m src.Process-Data.Get_Injury_Data --backfill
+python -m src.Process-Data.Create_Games --injuries
+python -m src.forecast.train --injuries
+```
+
+Use `--backfill --season 2025-26` to revisit a single season. The collector retains PDF bytes, publication and receipt times in `Data/player_observations.sqlite`. The injury builder joins the existing pregame rows to official reports using the schedule, date and NBA team IDs. It writes the covered rows' inputs to `dataset_injuries` in the same local player database. Training joins those features back to the standard team and price inputs. The candidate bundle, evaluation and predictions go to `Models/candidates/injuries/`. The standard `Models/forecast.json` remains the fallback. Rebuild both datasets and refit when updating training history.
+
+For a daily run, refresh player logs alongside your normal team and odds updates. Refresh reports again before requesting prices. For postseason logs pass `--season-type Playoffs` to the player importer.
+
+```bash
+python -m src.Players.ingest --season 2026-27
+python -m src.Process-Data.Get_Injury_Data
+python main.py -odds=fanduel --injuries
+python main.py -odds=fanduel --injuries --json
+```
+
+The collector reads official NBA injury PDFs and saves the daily lineup feed separately. Only the injury PDF and prior verified player logs affect this optional forecast. Both training and prediction use the same projected rotations, lost minutes, replacement creation, depth and three-point volume. A fixed-penalty logistic model uses home-minus-away differences for moneyline and sums for totals. The separate XGBoost minutes experiment remains offline.
+
+Historical training uses the 4:30 pm Eastern publication slot with a 4:45 pm cutoff. Live predictions require publication and local receipt by the price observation, a report no older than 60 minutes, at least 30 minutes until tip, entries for both teams and usable earlier rotations. Live report times may differ from the training window. Unmatched players receive no adjustment. If coverage fails, the command labels the standard model and gives the reason in `injury_status`. An absent candidate bundle requires training first. Historical pricing time is unverified and improved game forecast accuracy is uncertain. Real-money output stays at PASS.
+
+### Inspect both forecasts offline
+
+With the pregame and injury tables prepared, run these from the repository root in the Python 3.11 environment with `requirements.txt` installed. No sportsbook feed or paper ledger is needed.
+
+```bash
+python -m unittest discover -s Tests -q
+python -m src.forecast.train
+python -m src.forecast.train --injuries
+python - <<'PY'
+import pandas as pd
+for path in ["Data/Backtests/forecast", "Models/candidates/injuries"]:
+    games = pd.read_csv(f"{path}/predictions.csv")
+    bets = games[games.side != "pass"]
+    print(f"{path} — {len(games)} games, {len(bets)} paper bets, {bets.units.sum():+.2f} units")
+    print(bets[["Date", "Away", "Home", "home_probability", "side", "units"]].tail().to_string(index=False))
+PY
+```
+
+The two samples differ in coverage. Use the paired report below to compare model changes on matching games. It reads the standard player database explicitly. The heat map combines those results with the player history study.
+
+```bash
+python scripts/player_accuracy.py
+python scripts/report_accuracy.py --reports Data/player_observations.sqlite
+python scripts/accuracy_heatmap.py
+```
+
+## Local player and model research
+
+The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.
+
+The [player and schedule study](docs/MONEYLINE_STUDY.md) compares neural networks, XGBoost, ExtraTrees, logistic regression and blends across expanding seasons. It includes the NBA player backfill, two offline feature heat maps, simulated returns and limits on historical prices. Follow the [reproduction steps](docs/MONEYLINE_STUDY.md#reproduce-locally) with the full Python dependencies. This is a separate research pipeline. The CLI forecast and paper policy are unchanged.
 
 ## Optional team-only models
 

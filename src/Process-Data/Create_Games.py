@@ -1,5 +1,6 @@
 """Build a separate pregame dataset without changing archived training tables."""
 
+import argparse
 import sqlite3
 import sys
 from bisect import bisect_left
@@ -142,4 +143,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--injuries", action="store_true", help="Join official reports to existing pregame games")
+    if parser.parse_args().injuries:
+        from src.forecast.injuries import create_dataset
+        create_dataset()
+    else:
+        main()
