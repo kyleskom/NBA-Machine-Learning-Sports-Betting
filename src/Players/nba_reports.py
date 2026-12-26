@@ -8,7 +8,7 @@ from .http import FeedError, get_bytes, get_json_with_metadata
 from .identity import TEAM_NAMES, team_id
 
 EASTERN = ZoneInfo("America/New_York")
-PDF_PARSER_VERSION = "nba_official_pdf_v3"
+PDF_PARSER_VERSION = "nba_official_pdf_v5"
 PDF_URL = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{:%Y-%m-%d_%I_%M%p}.pdf"
 LINEUP_URL = "https://stats.nba.com/js/data/leaders/00_daily_lineups_{:%Y%m%d}.json"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -19,7 +19,11 @@ PLAYER = re.compile(r"(?P<last>.+),\s*(?P<first>[^,]+?)\s+"
                     r"(?P<status>Out|Doubtful|Questionable|Probable|Available)\b", re.I)
 REPORT_TIME = re.compile(r"Injury\s*Report:\s*(\d+/\d+/\d{2}\s+\d+:\d+\s*[AP]M)")
 LIMIT = re.compile(r"\b(\d{1,2})[- ]minutes?\s+(?:limit|restriction|cap)\b", re.I)
-SECOND_INJURY = re.compile(r"(?:Strain|Sprain),\s*(?:Left|Right)\s*(?:Ankle|Knee)\s+(?:Strain|Sprain)", re.I)
+SECOND_INJURY = re.compile(
+    r"(?:Strain|Sprain|Management),\s*(?:Left|Right)\s*(?:Ankle|Knee)\s+(?:Strain|Sprain)"
+    r"|(?:Bone )?Bruise, (?:Left )?Heel Contusion|Soreness, R Foot Inflammation"
+    r"|(?:Tightness|Contusion|Tear), Injury Management|Contusion; Right knee, MCL Sprain"
+    r"|\(Nasal Fracture, Face Mask\)", re.I)
 
 
 def utc_now():
@@ -62,17 +66,21 @@ def _parse_official_injury_text(text, game_date):
         if not player:
             # Wrapped reasons straddle the player line in the official PDF.
             if "," in line:
-                # Two diagnoses can wrap around a single player (Dec 2026).
-                # Only join the immediately adjacent, aligned Reason cells
-                # when the intervening player line ended before that column.
+                # Only accept known diagnosis phrases in an aligned Reason
+                # column. Oct 2025 also wrapped one across a page boundary.
                 prefix = lines[i - 2] if i >= 2 else ""
                 column = len(raw) - len(raw.lstrip())
+                same_page = (prefix.lstrip().startswith("Injury/Illness") and records
+                             and records[-1]["reason"] == " ".join(prefix.split())
+                             and len(prefix) - len(prefix.lstrip()) == column
+                             and 0 < len(lines[i - 1].rstrip()) < column and PLAYER.search(lines[i - 1]))
+                page_break = (i >= 3 and prefix.lstrip().startswith("Page ")
+                              and REPORT_TIME.search(lines[i - 1]) and records
+                              and records[-1]["reason"].startswith("Injury/Illness")
+                              and records[-1]["reason"].endswith(";") and PLAYER.search(lines[i - 3])
+                              and i + 1 < len(lines) and lines[i + 1].startswith(" " * column + "Injury/Illness"))
                 if not (SECOND_INJURY.fullmatch(line) and records and records[-1]["team_id"] == team
-                        and prefix.lstrip().startswith("Injury/Illness")
-                        and records[-1]["reason"] == " ".join(prefix.split())
-                        and len(prefix) - len(prefix.lstrip()) == column
-                        and 0 < len(lines[i - 1].rstrip()) < column
-                        and PLAYER.search(lines[i - 1])):
+                        and (same_page or page_break)):
                     raise ValueError("Unrecognized NBA injury row")
             if line and records and records[-1]["team_id"] == team:
                 records[-1]["reason"] = (records[-1]["reason"] + " " + line).strip()
@@ -93,6 +101,55 @@ def _parse_official_injury_text(text, game_date):
     return records, sorted(complete)
 
 
+def _legacy_page(lines):
+    """Normalize the older name/category/reason/current/previous status table.
+
+    Only use the current designation. Splitting at a status word alone can
+    silently fold the injury into a player's name or select the prior status.
+    """
+    header = next((line for line in lines if "Previous Status" in " ".join(line.split())), None)
+    if not header:
+        return lines
+    columns = [re.search(label, header) for label in
+               ("Team", r"Player\s+Name", "Reason", r"Current\s+Status", r"Previous\s+Status")]
+    if not all(columns):
+        raise ValueError("Unknown legacy injury header")
+    team, player, reason, current, previous = [col.start() - 4 for col in columns]
+    # The 2019 layout changed twice, dropping Category and moving the
+    # current designation from the right of Reason to its left.
+    name_end = header.index("Category") - 4 if "Category" in header else min(reason, current)
+    reason_end = current if reason < current else previous
+    status_end = previous if reason < current else reason
+    result = []
+    continuing = False
+    for raw in lines:
+        # Narrow pages split the team across lines at the Team column.
+        if result and raw[team:player].strip() and not raw[:team].strip() and not raw[player:].strip():
+            full = result[-1][team:player].strip() + " " + raw.strip()
+            if full in TEAM_NAMES.values():
+                result[-1] = result[-1][:team] + " " + full + " " + result[-1][player:]
+                continue
+        if continuing and not raw[:reason].strip() and raw[reason:reason_end].strip() and not raw[reason_end:].strip():
+            result[-1] += " " + raw.strip()
+            continue
+        continuing = False
+        if raw == header or REPORT_TIME.search(raw) or raw.lstrip().startswith("Page ") or len(raw.rstrip()) <= player:
+            result.append(raw)
+            continue
+        name = raw[player:name_end].strip()
+        status = raw[current:status_end].strip()
+        if name and "," in name:
+            if not re.fullmatch("Out|Doubtful|Questionable|Probable|Available", status, re.I):
+                raise ValueError("Missing legacy current status")
+            detail = raw[name_end:current] if reason < current else raw[reason:previous]
+            raw = f"{raw[:player]} {name} {status} {detail}"
+            continuing = True
+        elif status and "NOTYETSUBMITTED" not in "".join(raw.upper().split()):
+            raise ValueError("Missing legacy player name")
+        result.append(raw)
+    return result
+
+
 def parse_pdf(content, game_date):
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
@@ -108,7 +165,7 @@ def parse_pdf(content, game_date):
             # NBA draws pages bottom-up. Use header position to detect a change.
             if any(REPORT_TIME.search(line) for line in lines[len(lines) // 2:]):
                 lines.reverse()
-            pages.extend(lines)
+            pages.extend(_legacy_page(lines))
     except (PyPdfError, OSError, IndexError, OverflowError, RecursionError) as exc:
         raise ValueError("Invalid NBA injury PDF") from exc
     text = "\n".join(pages)

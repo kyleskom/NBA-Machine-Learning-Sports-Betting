@@ -20,12 +20,17 @@ def main():
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
     parser.add_argument("--db", type=Path, default=ARCHIVE)
+    parser.add_argument("--report-hour", type=int, choices=[13, 16], default=16,
+                        help="Eastern hour of the historical :30 slot (default 16)")
+    parser.add_argument("--include-player-dates", action="store_true",
+                        help="Also try dates with validated NBA player logs in the selected database")
     args = parser.parse_args()
     if not args.start <= args.end <= nba.utc_now().astimezone(nba.EASTERN).date():
         parser.error("Use ascending past dates")
     failures = 0
     with closing(connect(args.db)) as con:
-        for result in backfill(con, args.start, args.end):
+        for result in backfill(con, args.start, args.end, include_player_dates=args.include_player_dates,
+                               report_hour=args.report_hour):
             print(json.dumps(result), flush=True)
             failures += result["status"] in ("missing", "invalid")
     return int(failures > 0)

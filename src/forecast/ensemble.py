@@ -56,15 +56,16 @@ def walk_forward(rows, labels, predictions, folds):
     return pd.concat(parts), mappings
 
 
-def supported(matrix, past):
+def supported(matrix, past, optional=MOVEMENT):
     """No extra model dimensions for prices that never varied in training."""
-    return [name for name in matrix if name not in MOVEMENT or matrix.loc[past, name].nunique() > 1]
+    return [name for name in matrix if name not in optional or matrix.loc[past, name].nunique() > 1]
 
 
-def member_predictions(rows, matrix, targets, folds, params, estimator):
+def member_predictions(rows, matrix, targets, folds, params, estimator, *, optional=MOVEMENT,
+                       validation_year=FIRST_TEST - 1):
     """One validation block for calibration followed by the actual test blocks."""
-    schemas = {year: supported(matrix, split(rows, year)[0] & targets[2])
-               for year in [FIRST_TEST - 1, *folds]}
+    schemas = {year: supported(matrix, split(rows, year)[0] & targets[2], optional)
+               for year in [validation_year, *folds]}
     members = {}
     for seed in range(params["seed"], params["seed"] + MEMBERS):
         members[seed] = pd.concat([

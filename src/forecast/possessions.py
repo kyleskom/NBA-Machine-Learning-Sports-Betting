@@ -100,9 +100,13 @@ class _Ratings:
         self.pace += .008 * (pace - self.pace)
         self.advantage += .002 * (host - visitor - self.advantage)
 
-    def project(self, day, home, away, margin, total):
+    def matchup(self, day, home, away):
         h, a = self._state(home, day), self._state(away, day)
         host, visitor, pace = self._expect(h, a)
+        return host, visitor, pace, h, a
+
+    def project(self, day, home, away, margin, total):
+        host, visitor, pace, h, a = self.matchup(day, home, away)
         diff, combined = h - a, h + a
         predicted_margin = (host - visitor) * pace / 100
         predicted_total = (host + visitor) * pace / 100
@@ -110,7 +114,7 @@ class _Ratings:
                 *(predicted_margin - margin), *(predicted_total - total)]
 
 
-def build_possessions(rows, path=DB_PATH):
+def build_possessions(rows, path=DB_PATH, *, matchup=False):
     """Return aligned feature groups. Suffix _sum denotes a totals-only input.
 
     The no-vig probit margin proxy uses the same 12-point scale as study.py.
@@ -119,13 +123,16 @@ def build_possessions(rows, path=DB_PATH):
     """
     groups = {k: list(v) for k, v in GROUPS.items()}
     columns = [c for group in groups.values() for c in group]
+    if matchup:
+        columns = ["home_efficiency", "away_efficiency", "tempo"]
+        groups = {"Matchup": columns}
     values = np.zeros((len(rows), len(columns)))
     if rows.empty or path is None or not Path(path).is_file():
         return pd.DataFrame(values, index=rows.index, columns=columns), groups
     slates = defaultdict(list)
-    margins = 12 * ndtri(rows.fair.to_numpy(dtype=float))
-    for i, (day, h, a, total) in enumerate(zip(rows.Date, rows.Home, rows.Away, rows.OU, strict=True)):
-        slates[date.fromisoformat(day)].append((i, team_id(h), team_id(a), margins[i], float(total)))
+    margins = None if matchup else 12 * ndtri(rows.fair.to_numpy(dtype=float))
+    for i, (day, h, a) in enumerate(zip(rows.Date, rows.Home, rows.Away, strict=True)):
+        slates[date.fromisoformat(day)].append((i, team_id(h), team_id(a)))
     ratings = _Ratings()
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
         history = _games(con, max(slates))
@@ -134,9 +141,12 @@ def build_possessions(rows, path=DB_PATH):
             while game is not None and game[0] < day:
                 ratings.add(*game)
                 game = next(history, None)
-            for i, home, away, margin, total in slates[day]:
+            for i, home, away in slates[day]:
                 if home in ratings.seen and away in ratings.seen:
-                    values[i] = ratings.project(day, home, away, margin, total)
+                    if matchup:
+                        values[i] = [v[0] for v in ratings.matchup(day, home, away)[:3]]
+                    else:
+                        values[i] = ratings.project(day, home, away, margins[i], float(rows.OU.iloc[i]))
     if not np.isfinite(values).all():
         raise ValueError("Invalid possession features")
     return pd.DataFrame(values, index=rows.index, columns=columns), groups

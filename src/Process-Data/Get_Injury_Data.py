@@ -1,7 +1,7 @@
 """Refresh official NBA reports or backfill historical afternoon snapshots."""
 import argparse
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from importlib import import_module
 import json
 
@@ -35,7 +35,8 @@ def main():
                 parser.error("Unknown season")
             start, end = season_bounds(season)
         else:
-            start, end = datetime.min.date(), today
+            # The verified 4:30 pm archive begins in 2021–22. Earlier reports use a separate slot.
+            start, end = date(2021, 10, 1), today
         incomplete = False
         for result in backfill(con, start, min(end, today - timedelta(days=1))):
             print(json.dumps(result), flush=True)

@@ -1,4 +1,5 @@
 """Changes between observed pregame quotes. No closing lines or inferred timestamps."""
+from collections import defaultdict
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -24,27 +25,33 @@ def _value(quote):
     return quote["line"]
 
 
-def movement(con, day, as_of, max_age_seconds=300):
+def _observations(con, day, as_of, max_age_seconds):
     """Replay each earlier receipt at its own clock and the latest board at the decision."""
     current = replay(con, day, as_of, max_age_seconds)
     receipts = con.execute("""SELECT received_at FROM requests
         WHERE day=? AND received_at<=? ORDER BY received_at""", (day.isoformat(), stamp(as_of))).fetchall()
-    first = {}
+    history = defaultdict(list)
     if len(receipts) > 1 and any(game["quotes"] for game in current):
         for (when,) in receipts[:-1]:
             for game in replay(con, day, when, max_age_seconds):
                 for quote in game["quotes"]:
                     key = game["game_id"], game["scheduled_tip_utc"], quote["market"], quote["book"]
-                    first.setdefault(key, quote)
+                    history[key].append(quote)
+    return current, len(receipts), history
+
+
+def movement(con, day, as_of, max_age_seconds=300):
+    current, requests, history = _observations(con, day, as_of, max_age_seconds)
     covered = dict.fromkeys(MARKETS, 0)
     games = []
     for game in current:
         deltas = {market: [] for market in MARKETS}
         for quote in game["quotes"]:
             market = quote["market"]
-            anchor = first.get((game["game_id"], game["scheduled_tip_utc"], market, quote["book"]))
-            if not anchor:
+            earlier = history.get((game["game_id"], game["scheduled_tip_utc"], market, quote["book"]))
+            if not earlier:
                 continue
+            anchor = earlier[0]
             # A cached or out-of-order provider update isn't a new observation.
             start = anchor["provider_time"] or anchor["received_at"]
             if (quote["provider_time"] or quote["received_at"]) <= start:
@@ -57,7 +64,7 @@ def movement(con, day, as_of, max_age_seconds=300):
             features["move_" + market] = median(p["change"] for p in pairs) if pairs else 0.
             features["move_" + market + "_books"] = len(pairs)
         games.append(dict(game, features=features, movement=deltas))
-    return dict(day=day.isoformat(), as_of=stamp(as_of), requests=len(receipts),
+    return dict(day=day.isoformat(), as_of=stamp(as_of), requests=requests,
                 games_with_movement=covered, games=games)
 
 

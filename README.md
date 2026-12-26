@@ -29,9 +29,9 @@ When the provider supplies a price timestamp, the live forecast rejects future t
 | Evaluation period | Games | Team-only accuracy | Favorite accuracy | Forecast accuracy | Forecast / market log loss | Paper bets | Net units |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Oct 24, 2025 – Jun 13, 2026 | 1,306 | 68.99% | 68.45% | 68.68% | 0.57665 / 0.57626 | 1 | −1 |
-| Dec 15–25, 2026, partial | 74 | 63.51% | 68.92% | 68.92% | 0.61319 / 0.61334 | 0 | 0 |
+| Dec 15–25, 2026, partial | 77 | 61.04% | 67.53% | 67.53% | 0.61834 / 0.61873 | 0 | 0 |
 
-The market benchmark removes the book margin by normalizing both implied probabilities. Lower log loss is better. On 2025–26 the team-only logistic model got the most winners right but lost 106.06 units on 1,001 simulated bets. The default model gave probabilities much closer to the market. One qualifying bet cannot establish a profitable edge. The totals model got 49.54% right in 2025–26 and 55.41% in the small current sample, excluding pushes. No totals returns are claimed.
+The market benchmark removes the book margin by normalizing both implied probabilities. Lower log loss is better. On 2025–26 the team-only logistic model got the most winners right but lost 106.06 units on 1,001 simulated bets. The default model gave probabilities much closer to the market. One qualifying bet cannot establish a profitable edge. The totals model got 49.54% right in 2025–26 and 55.84% in the small current sample, excluding pushes. No totals returns are claimed.
 
 The moneyline model uses regularized logistic regression with market log odds as a starting point. It adjusts for favorite strength, early-season uncertainty in net rating and win rate, effective shooting, turnovers, offensive rebounding, free throws, rest and back-to-backs. Totals use the offered line, scoring relative to the line, estimated pace, three-point attempt share, fatigue and matchup imbalance. Pushes are excluded only from fitting and evaluating the binary totals outcome.
 
@@ -80,19 +80,19 @@ The builder matches teams by canonical name and uses a strictly earlier snapshot
 
 ### Data included in this revision
 
-- `TeamData.sqlite` contains 4,600 daily tables through December 24, 2026. The refresh added 280 dates including the 2024 playoffs, the rest of 2025–26 and the current season.
+- `TeamData.sqlite` contains 4,601 daily tables through December 25, 2026. The refresh added 281 dates including the 2024 playoffs, the rest of 2025–26 and the current season.
 - `OddsData.sqlite` reconciles the two 2023–24 tables and restores 768 additional games through June 13, 2026 from the repository's `2026/major` archive. All 554 overlapping games agreed on scores, both moneylines and the total. Older odds generally lack book identifiers and timestamps.
-- The built-in scraper supplied 74 FanDuel finals for December 15–25, including two on December 25. It returned no boards for October 20–December 14 or the missing late 2024 playoff date checked. No outside archive or imputed payout prices were used. Rerun the collector after games finish. A successful fetch does not guarantee a complete slate.
-- `dataset_pregame` contains 17,863 games. The default fit uses 17,852 after excluding nine suspect price pairs and two same-day finals. The latest eligible game was December 23. The totals fit excludes 182 more pushes. Older derived tables remain for reference and may contain same-day leakage.
+- The built-in scraper supplied 77 FanDuel finals for December 15–25, including all five on December 25. It returned no boards for October 20–December 14 or the missing late 2024 playoff date checked. No outside archive or imputed payout prices were used. Rerun the collector after games finish. A successful fetch does not guarantee a complete slate.
+- `dataset_pregame` contains 17,866 games. The default fit uses 17,852 after excluding nine suspect price pairs and five December 25 finals beyond its cutoff. The latest eligible game was December 23. The totals fit excludes 182 more pushes. Older derived tables remain for reference and may contain same-day leakage.
 
 ## Optional injury forecast
 
 Use the standard collector, dataset, training and prediction commands. This experimental CLI mode leaves the default forecast, website and legacy team models unchanged. It does not start a scheduled task. NBA injury data requires no API key.
 
-For a new installation, prepare the standard pregame table first. The commands below cover the historical UTC schedules included with this checkout. Review any quarantined games or missing reports. Both backfills preserve successful observations and signal partial coverage with a nonzero exit code.
+For a new installation, prepare the standard pregame table first. The commands below cover the main afternoon report study. Review any quarantined games or missing reports. Both backfills preserve successful observations and signal partial coverage with a nonzero exit code.
 
 ```bash
-python scripts/backfill_player_logs.py --first-year 2023 --last-year 2025
+python scripts/backfill_player_logs.py --first-year 2021 --last-year 2025
 python -m src.Players.ingest --season 2026-27
 python -m src.Process-Data.Get_Injury_Data --backfill
 python -m src.Process-Data.Create_Games --injuries
@@ -165,6 +165,19 @@ python scripts/player_accuracy.py
 python scripts/report_accuracy.py --reports Data/player_observations.sqlite
 python scripts/accuracy_heatmap.py
 ```
+
+## Market comparison and historical backfill
+
+With the full requirements installed, refit both families offline from the bundled 5,518-game snapshot. No downloads or player database are required. The live models and paper ledger stay unchanged.
+
+```bash
+python -m src.forecast.research --frozen
+python scripts/market_heatmap.py --out Data/Backtests/market-replay --show
+cat Data/Backtests/market-replay/earlier.csv
+cat Data/Backtests/market-replay/stability.csv
+```
+
+See the [archive and backtest guide](docs/MARKET_STUDY.md) to recover NBA rotations, inspect the play-by-play audit, replay price changes, and compare the forecasts against the market. After the injury setup, omit `--frozen` to regenerate features from local archives. Groups with no training coverage drop out of fitting.
 
 ## Local player and model research
 

@@ -27,22 +27,24 @@ SQL = """
 ORDER = " ORDER BY GAME_DATE, TEAM_ID, PLAYER_ID"
 
 
-def cutoff(day):
-    return datetime.combine(date.fromisoformat(day), time(16, 45), EASTERN)
+def cutoff(day, report_hour=16):
+    return datetime.combine(date.fromisoformat(day), time(report_hour, 45), EASTERN)
 
 
-def reports_as_published(con, observed=None):
+def reports_as_published(con, observed=None, received_by=None, report_hour=16):
     snapshots = {}
     condition, params = "", ()
     if observed is not None:
         condition = " AND game_date=? AND fetched_at<=?"
         params = (observed.astimezone(EASTERN).date().isoformat(), timestamp(observed))
+    elif received_by is not None:
+        condition, params = " AND fetched_at<=?", (timestamp(received_by),)
     for day, published, effective, received, teams, records, digest in con.execute("""
         SELECT game_date, published_at, effective_at, fetched_at, complete_teams, records, content_sha256
         FROM player_report_snapshots
         WHERE kind='injuries' AND source='nba_official_pdf' AND published_at IS NOT NULL
     """ + condition + " ORDER BY published_at, fetched_at, snapshot_id", params):
-        decision = observed or cutoff(day)
+        decision = observed or cutoff(day, report_hour)
         age = timedelta(minutes=15 if observed is None else 60)
         if not timestamp(decision - age) <= published <= timestamp(decision):
             continue
@@ -90,8 +92,9 @@ def project(history, affiliations, team, day, reports, *, evaluate=True):
     """Project minutes twice using the same players and earlier team appearances."""
     if not history or not reports or day - history[-1][0] > 14:
         return None
-    games = [squad for played, season, squad in history
-             if season == history[-1][1] and day - played <= 45]
+    recent = [(played, squad) for played, season, squad in history
+              if season == history[-1][1] and day - played <= 45]
+    games = [squad for _, squad in recent]
     if len(games) < 5:
         return None
     names, stats = defaultdict(set), defaultdict(lambda: np.zeros(4))
@@ -109,7 +112,7 @@ def project(history, affiliations, team, day, reports, *, evaluate=True):
     base = allocate([shares[p] for p in ids], np.full(len(ids), 48.))
     if base is None:
         return None
-    status, caps, matched = {}, {}, 0
+    status, caps, reasons = {}, {}, {}
     for record in reports:
         if record["status"] not in WEIGHTS or record["team_id"] != team:
             return None
@@ -123,9 +126,10 @@ def project(history, affiliations, team, day, reports, *, evaluate=True):
             continue
         if pid in status:
             return None
-        matched += 1
         status[pid] = record["status"]
         caps[pid] = record.get("minutes_limit")
+        reasons[pid] = record.get("reason") or ""
+    matched = len(status)
     fractions = np.array([WEIGHTS[status.get(p, "ACTIVE")] for p in ids])
     limits = np.array([48 if caps.get(p) is None else caps[p] for p in ids])
     caps = np.minimum(limits, np.where(fractions < 1, base * fractions, 48.))
@@ -142,11 +146,15 @@ def project(history, affiliations, team, day, reports, *, evaluate=True):
     if not evaluate:
         return np.array(values), None, None, matched, []
     known = []
+    days = np.array([day - played for played, _ in recent])
     for i, pid in enumerate(ids):
         prior = np.array([squad[pid][1] if pid in squad else 0. for squad in games])
         known.append(dict(team=team, pid=pid, baseline=base[i], adjusted=revised[i],
                           last=prior[-1], recent=prior[-3:].mean(), average=prior.mean(),
                           variability=prior.std(), appearances=np.count_nonzero(prior),
+                          days_since_played=days[prior > 0].min(), team_gap=days[-1],
+                          week_minutes=prior[days <= 7].sum(), history_games=len(games),
+                          listed=pid in status, reason=reasons.get(pid, ""), minute_cap=limits[i],
                           status_weight=fractions[i], out_minutes=values[0],
                           creation=creation[i], perimeter=perimeter[i]))
     return np.array(values), dict(zip(ids, base)), dict(zip(ids, revised)), matched, known
@@ -165,7 +173,8 @@ def minute_errors(actual, before, after):
     return dict(players=len(ids), baseline_error=absolute(before), adjusted_error=absolute(after))
 
 
-def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=True):
+def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=True,
+                  projected=False, received_by=None, report_hour=16):
     """Share the projection code. Live rows require both publication and actual receipt."""
     if observed is not None:
         evaluate = False
@@ -173,8 +182,8 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
             raise ValueError("Live reports require a single current Eastern slate")
     tips = scheduled_tips(schedule)
     with closing(sqlite3.connect(Path(reports).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        snapshots = reports_as_published(db, observed)
-    if not snapshots and observed is not None:
+        snapshots = reports_as_published(db, observed, received_by, report_hour)
+    if not snapshots and (observed is not None or received_by is not None):
         return pd.DataFrame(), rows.assign(status="missing or stale report"), pd.DataFrame(), pd.DataFrame()
     if not snapshots:
         raise ValueError("No usable afternoon reports")
@@ -186,6 +195,9 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
         if observed is not None:
             query += " AND FETCHED_AT <= ? AND GAME_DATE < ?"
             params = (*params, timestamp(observed), rows.Date.max())
+        elif received_by is not None:
+            query += " AND FETCHED_AT <= ?"
+            params = (*params, timestamp(received_by))
         stream = groupby(db.execute(query + ORDER, params), key=lambda r: r[0])
         upcoming = next(stream, None)
         for day, slate in rows[rows.Date >= min(snapshots)].groupby("Date", sort=True):
@@ -197,7 +209,7 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                     history[team].append((date.fromisoformat(played).toordinal(), season, squad))
                     affiliation.update(dict.fromkeys(squad, team))
                 upcoming = next(stream, None)
-            decision = observed or cutoff(day)
+            decision = observed or cutoff(day, report_hour)
             projections = []
             for game in slate.itertuples():
                 h, a = team_id(game.Home), team_id(game.Away)
@@ -216,7 +228,7 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                 if not (listed.get(h) and listed.get(a)):
                     info["status"] = "incomplete report"
                     continue
-                home, away = (project(history[t], affiliation, t, ordinal, listed[t], evaluate=evaluate)
+                home, away = (project(history[t], affiliation, t, ordinal, listed[t], evaluate=evaluate or projected)
                               for t in (h, a))
                 if home is None or away is None:
                     info["status"] = "insufficient rotation or unresolved status"
@@ -224,22 +236,23 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                 info.update(status="eligible", matched=home[3] + away[3], listed=len(listed[h]) + len(listed[a]),
                             home_gap=ordinal - history[h][-1][0], away_gap=ordinal - history[a][-1][0])
                 vectors[game.Index] = np.r_[home[0] - away[0], home[0] + away[0]]
-                projections.extend([(h, home), (a, away)])
+                lead = (tip - decision).total_seconds() / 60
+                projections.extend([(h, home, lead), (a, away, lead)])
             # Read the target rotation only AFTER both teams' features have been frozen.
-            if not evaluate:
+            if not (evaluate or projected):
                 continue
             actual = {}
-            if upcoming and upcoming[0] == day:
+            if evaluate and upcoming and upcoming[0] == day:
                 records = list(upcoming[1])
                 upcoming = (day, iter(records))
                 actual = {tid: normalize_actual({r[3]: r[4:] for r in group})
                           for tid, group in groupby(records, key=lambda r: r[1])}
-            for team, (_, before, after, _, known) in projections:
+            for team, (_, before, after, _, known), lead in projections:
                 if team in actual:
                     rotations.append(dict(Date=day, team=team, **minute_errors(actual[team], before, after)))
                 for record in known:
                     actual_minutes = actual[team].get(record["pid"], 0.) if team in actual else np.nan
-                    player_rows.append(dict(**record, Date=day, actual=actual_minutes))
+                    player_rows.append(dict(**record, Date=day, lead_minutes=lead, actual=actual_minutes))
     columns = COLUMNS + [c + "_sum" for c in COLUMNS]
     features = pd.DataFrame.from_dict(vectors, orient="index", columns=columns)
     return features, pd.DataFrame(audit), pd.DataFrame(rotations), pd.DataFrame(player_rows)

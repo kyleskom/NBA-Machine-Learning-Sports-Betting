@@ -5,15 +5,18 @@ from datetime import date, datetime, timezone
 import json
 
 from . import DB_PATH, collect, connect, coverage, pilot, replay
+from .intelligence import PLAYER_PATH, clv, intelligence
 from .movement import movement
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    views = {"coverage": coverage, "pilot": pilot, "replay": replay, "movement": movement}
+    views = {"coverage": coverage, "pilot": pilot, "replay": replay, "movement": movement,
+             "intelligence": intelligence, "clv": clv}
     parser.add_argument("action", choices=("collect", *views))
     parser.add_argument("--day", type=date.fromisoformat, required=True, help="Eastern date YYYY-MM-DD")
     parser.add_argument("--db", default=DB_PATH)
+    parser.add_argument("--players-db", default=PLAYER_PATH, help="Local injury revision archive for intelligence")
     parser.add_argument("--as-of", type=datetime.fromisoformat, help="Offset-aware ISO timestamp")
     parser.add_argument("--max-age-seconds", type=int, default=300)
     args = parser.parse_args()
@@ -28,7 +31,8 @@ def main():
             result = collect(con, args.day)
         else:
             view = views[args.action]
-            result = view(con, args.day, args.as_of or datetime.now(timezone.utc), args.max_age_seconds)
+            kwargs = {"players_path": args.players_db} if view is intelligence else {}
+            result = view(con, args.day, args.as_of or datetime.now(timezone.utc), args.max_age_seconds, **kwargs)
     print(json.dumps(result, indent=2))
     if args.action == "collect" and result["outcome"] not in ("ok", "empty_slate"):
         raise SystemExit(1)
