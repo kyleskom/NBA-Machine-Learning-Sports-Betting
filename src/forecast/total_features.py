@@ -5,11 +5,8 @@ opponent opportunities and projected player mixes from strictly earlier
 Eastern dates. A change in observed minutes is not an injury designation.
 """
 from collections import defaultdict
-from contextlib import closing
 from datetime import date
-from itertools import groupby
 from pathlib import Path
-import sqlite3
 
 import numpy as np
 import pandas as pd
@@ -46,37 +43,23 @@ def _prior_logs(rows, path):
         slates[date.fromisoformat(day)].append((i, team_id(home), team_id(away)))
     last = max(slates)
     boxes = situations._boxes(path, last)
-    history = rotation._History()
+    projections, _ = rotation.build_rotation(rows, path, totals=True)
+    values[:, 4:] = projections[names[4:]]
     neutral = np.array([.53, .13, .24, .25])
     attack = defaultdict(lambda: neutral.copy())
     allowed = defaultdict(lambda: neutral.copy())
     previous = None
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
-        cursor = con.execute(rotation.LOGS, (last.isoformat(),))
-        logs = groupby(cursor, key=lambda r: r[:4])
-        upcoming = next(logs, None)
-        for day in sorted(boxes.keys() | slates.keys()):
-            if previous and (day - previous).days > 50:
-                attack.clear()
-                allowed.clear()
-            previous = day
-            while upcoming and date.fromisoformat(upcoming[0][0]) < day:
-                history.add(*upcoming)
-                upcoming = next(logs, None)
-            for i, h, a in slates.get(day, []):
-                # Center around a neutral matchup, including when both sides
-                # have no prior boxes. Opposing defensive rebounds supply
-                # the denominator for attacking rebound opportunities.
-                values[i, :4] = (attack[h] * allowed[a] + attack[a] * allowed[h]) / neutral - 2 * neutral
-                home = history.project(h, day.toordinal())
-                away = history.project(a, day.toordinal())
-                if home is not None and away is not None:
-                    values[i, 4] = 1.
-                    values[i, 5:] = home + away
-            for (h, a), (_, _, host, visitor) in boxes.get(day, {}).items():
-                for team, opponent, rates in ((h, a, host), (a, h, visitor)):
-                    attack[team] += .08 * (rates - attack[team])
-                    allowed[opponent] += .08 * (rates - allowed[opponent])
+    for day in sorted(boxes.keys() | slates.keys()):
+        if previous and (day - previous).days > 50:
+            attack.clear()
+            allowed.clear()
+        previous = day
+        for i, h, a in slates.get(day, []):
+            values[i, :4] = (attack[h] * allowed[a] + attack[a] * allowed[h]) / neutral - 2 * neutral
+        for (h, a), (_, _, host, visitor) in boxes.get(day, {}).items():
+            for team, opponent, rates in ((h, a, host), (a, h, visitor)):
+                attack[team] += .08 * (rates - attack[team])
+                allowed[opponent] += .08 * (rates - allowed[opponent])
     return pd.DataFrame(values, columns=names, index=rows.index)
 
 

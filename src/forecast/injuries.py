@@ -44,20 +44,25 @@ def attach(rows, path=DB_PATH):
     return rows.merge(frame[KEY + COLUMNS], on=KEY, validate="one_to_one", how="inner")
 
 
-def inputs(frame, reports, *, totals=True):
+def inputs(frame, reports, *, totals=True, base=None):
     if not frame.index.equals(reports.index):
         raise ValueError("Injury inputs do not match games")
-    return build(frame, totals=totals).join(reports[COLUMNS])
+    features = build(frame, totals=totals) if base is None else base.loc[frame.index]
+    return features.join(reports[COLUMNS])
 
 
-def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE):
-    """Replace only covered predictions. Preserve the default row and explain every fallback."""
+def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE, families=(), base=None):
+    """Score eligible games as one batch per model. Keep one standard fallback per game."""
+    if families:
+        from . import player_models
+        bundle_path = bundle_path.parent / "players" / "models.json"
     if not bundle_path.is_file():
-        raise ValueError("Train the injury model with python -m src.forecast.train --injuries first")
+        raise ValueError("Train first with python -m src.forecast.train --injuries" +
+                         (" --compare" if families else ""))
     bundle = json.loads(bundle_path.read_text())
-    if (bundle["version"] != 1 or bundle["through"] >= day.isoformat()
-            or bundle["moneyline"]["name"] != "injury_moneyline"
-            or bundle["totals"]["name"] != "injury_total"):
+    if bundle["through"] >= day.isoformat() or (not families and (
+            bundle["version"] != 1 or bundle["moneyline"]["name"] != "injury_moneyline"
+            or bundle["totals"]["name"] != "injury_total")):
         raise ValueError("Incompatible injury model or cutoff")
     observed = min(datetime.fromisoformat(r["observed"]) for r in rows)
     if observed.astimezone(EASTERN).date() != day:
@@ -68,22 +73,35 @@ def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE):
         return [dict(row, injury_status="missing player database") for row in rows]
     extra, audit, _, _ = availability.build_reports(
         games, games, path, path, observed=observed, evaluate=False)
-    output = []
-    for i, row in enumerate(rows):
-        info = audit.iloc[i]
-        if info.status != "eligible":
-            output.append(dict(row, injury_status=info.status))
-            continue
-        if (info.home_gap > frame.at[i, "Days-Rest-Home"] or info.away_gap > frame.at[i, "Days-Rest-Away"]):
-            output.append(dict(row, injury_status="player logs behind team history"))
-            continue
-        line = row["total"] is not None
-        x = inputs(frame.loc[[i]], extra.loc[[i]], totals=line)
-        p = float(predict(x, bundle["moneyline"])[0])
-        over = float(predict(x, bundle["totals"])[0]) if line else None
-        output.append(dict(row, model="injuries-v1-" + bundle["data_sha256"][:12],
-                           injury_status="applied", injury_published=info.published,
-                           injury_received=info.fetched, injury_players_matched=int(info.matched),
-                           injury_digest=info.digest, home_probability=p, over_probability=over,
-                           paper_side=signal(p, row["home_odds"], row["away_odds"])))
-    return output
+    output = [[] for _ in rows]
+    covered = []
+    for i, info in enumerate(audit.itertuples()):
+        reason = info.status
+        if reason == "eligible":
+            if info.home_gap <= frame.at[i, "Days-Rest-Home"] and info.away_gap <= frame.at[i, "Days-Rest-Away"]:
+                covered.append(i)
+                continue
+            reason = "player logs behind team history"
+        output[i].append(dict(rows[i], injury_status=reason))
+    if covered:
+        priced = [i for i in covered if rows[i]["total"] is not None]
+        features = inputs(frame.loc[covered], extra.loc[covered], totals=None, base=base)
+        if families:
+            features = features.join(player_models.history(games.loc[covered], path, observed))
+        for family in families or ("ridge",):
+            def score(x, task):
+                if families:
+                    return player_models.predict(x, task, family, bundle, bundle_path.parent)
+                return predict(x, bundle["moneyline" if task == "moneyline" else "totals"])
+
+            over = dict(zip(priced, score(features.loc[priced], "total"), strict=True)) if priced else {}
+            prefix = f"injuries-{family}-" if families else "injuries-v1-"
+            for i, prob in zip(covered, score(features, "moneyline"), strict=True):
+                info, row = audit.iloc[i], rows[i]
+                output[i].append(dict(row, model=prefix + bundle["data_sha256"][:12],
+                    injury_status="applied", injury_published=info.published,
+                    injury_received=info.fetched, injury_players_matched=int(info.matched),
+                    injury_digest=info.digest, home_probability=float(prob),
+                    over_probability=float(over[i]) if i in over else None,
+                    paper_side=signal(prob, row["home_odds"], row["away_odds"])))
+    return [row for group in output for row in group]

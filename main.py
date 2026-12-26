@@ -36,10 +36,11 @@ def main(args):
         count, units = paper.settle()
         print(f"Settled paper bets across recorded books and versions: {count}, {units:+.2f} units")
         return
-    if args.xgb or args.nn or args.A:
+    if not args.injuries and (args.xgb or args.nn or args.A):
         legacy(args)
         return
-    rows = live.predict_today(args.odds, injuries=args.injuries)
+    families = [name for name, enabled in (("xgb", args.xgb), ("neural", args.nn)) if enabled or args.A]
+    rows = live.predict_today(args.odds, injuries=args.injuries, families=families)
     if args.record:
         print(f"New paper observations: {paper.record(rows)}")
     if args.json:
@@ -70,18 +71,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-odds", "--odds", default="manual", help="Sportsbook key or manual")
     parser.add_argument("--injuries", action="store_true", help="Use the experimental NBA report model when covered")
-    parser.add_argument("-xgb", action="store_true", help="Legacy XGBoost")
-    parser.add_argument("-nn", action="store_true", help="Legacy neural network")
-    parser.add_argument("-A", action="store_true", help="Both legacy models")
+    parser.add_argument("-xgb", action="store_true", help="XGBoost, optionally with --injuries")
+    parser.add_argument("-nn", action="store_true", help="Neural network, optionally with --injuries")
+    parser.add_argument("-A", action="store_true", help="Both XGBoost and neural forecasts")
     parser.add_argument("-kc", action="store_true", help="Legacy full Kelly diagnostic")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--record", action="store_true", help="Record prospective paper forecasts")
     mode.add_argument("--settle", action="store_true", help="Reconcile paper ledger with local finals")
     mode.add_argument("--json", action="store_true", help="Print structured forecasts")
     args = parser.parse_args()
-    if args.injuries and (args.settle or args.xgb or args.nn or args.A):
-        parser.error("--injuries applies to pregame forecasts only, outside legacy team-only mode")
-    if args.xgb or args.nn or args.A:
+    if args.injuries and args.settle:
+        parser.error("--injuries applies to pregame forecasts only")
+    if not args.injuries and (args.xgb or args.nn or args.A):
         if args.record or args.settle or args.json:
             parser.error("Paper ledger and JSON require the default forecast model")
     elif args.kc:

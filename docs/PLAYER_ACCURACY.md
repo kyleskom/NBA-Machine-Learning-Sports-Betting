@@ -1,5 +1,38 @@
 # Player forecasting experiments
 
+## Player and injury model comparison
+
+**The full neural model made a simulated profit in one run, but changing the training seed reversed the result.** Both model families remain experimental. The [training and prediction commands](../README.md#compare-xgboost-and-neural-forecasts-with-player-data) use the standard local player database.
+
+Each family starts with the team and market features used by the standard forecast. The second fit adds 13 measures of rotation continuity, workload, production, shooting, form and changes in offensive roles. Raw player plus/minus is excluded because some earlier box scores failed reconciliation. The third adds six measures of minutes lost to absences and uncertain statuses, the largest individual loss, and projected shifts in creation, depth and three-point opportunities. Moneylines use team differences and a no-vig logit offset. Totals use combined exposures and exclude pushes.
+
+We used 934 covered games in 2023–24 for initial fitting and 979 in 2024–25 for validation. Each task ranked eight XGBoost settings and six Keras settings by mean validation log loss across the base and full fits. We fixed the same settings across feature sets within a family. Both tasks selected `xgb-3` and `nn-n24x8`. Each October we refit on earlier dates, evaluating 975 games in 2025–26 and 69 in the partial 2026–27 block through December 23. These games have been studied before. Historical report publication times are available, but live receipt and executable pregame prices cannot be verified retrospectively.
+
+| Family | Inputs | Winner accuracy | Moneyline log loss | Paper bets | Net units | Totals accuracy |
+|---|---|---:|---:|---:|---:|---:|
+| XGBoost | Team and market | 70.88% | 0.561674 | 0 | 0 | 48.56% |
+| XGBoost | Add players | 71.07% | 0.561621 | 0 | 0 | 48.37% |
+| XGBoost | Add players and reports | 70.79% | 0.561710 | 0 | 0 | 50.57% |
+| Neural | Team and market | 70.88% | 0.562189 | 35 | +1.09 | 47.13% |
+| Neural | Add players | 71.17% | 0.561481 | 1 | −1.00 | 47.80% |
+| Neural | Add players and reports | 71.07% | 0.561620 | 17 | +10.44 | 48.75% |
+
+The primary simulation risks one unit at a minimum expected return of 2%. All 17 neural selections with reports were away underdogs. Six won. The first block earned 11.44 units and the second lost one unit on one bet. Maximum drawdown was five units. The 95% interval from 5,000 resamples of active game dates ranged from −42.71% to +179.67% ROI. Excluding the largest win left +4.54 units. Applying the earlier study's +400 price cap left +2.14 units versus +4.59 for the neural baseline. Only 69 games had usable two-sided totals payouts. No totals forecast qualified.
+
+### Sensitivity to neural initialization
+
+The same architecture and decision rule produced these moneyline returns in units. Seed 417 is the existing default. The other runs check stability and do not change the saved model.
+
+| Seed | Team and market | Add players | Add players and reports | Full model bets |
+|---|---:|---:|---:|---:|
+| 417 | +1.09 | −1.00 | +10.44 | 17 |
+| 418 | +5.59 | −6.51 | −28.02 | 44 |
+| 419 | −2.20 | −1.00 | 0 | 0 |
+| 420 | +8.96 | −3.10 | −10.15 | 46 |
+| 421 | −0.77 | −10.51 | −5.50 | 19 |
+
+The default seed's gain depends on a few high payouts and does not establish a repeatable edge. A prospective test with timestamped prices and observed reports is still needed.
+
 ## Evaluation plan fixed before scoring
 
 The primary comparison adds all new historical features to the previous ridge models with their existing penalties (2,000 moneyline and 5,000 total). Measure mean log loss first, then winner accuracy, Brier score and calibration. Also run the previously selected XGBoost and Keras settings with and without the same new features. Compare each method to its own baseline on identical rows and dates. Estimate paired 95% intervals by resampling whole game dates with predictions fixed. Keep every comparison visible. Exclude pushes from binary totals forecasts.

@@ -91,6 +91,18 @@ class RotationTests(unittest.TestCase):
         swapped, _ = build_rotation(rows.assign(Home=rows.Away, Away=rows.Home), self.path)
         np.testing.assert_allclose(x.iloc[:, 1:], -swapped.iloc[:, 1:])
 
+    def test_live_receipt_cutoff_applies_to_sides_and_totals(self):
+        for i in range(5):
+            self.add(i)
+        self.db.execute("ALTER TABLE player_game_logs ADD COLUMN FETCHED_AT")
+        self.db.execute("UPDATE player_game_logs SET FETCHED_AT='2025-11-06T17:00:00.000000+00:00'")
+        self.db.commit()
+        rows = self.rows(5)
+        before, _ = build_rotation(rows, self.path, totals=True, observed="2025-11-06T16:59:59Z")
+        at, _ = build_rotation(rows, self.path, totals=True, observed="2025-11-06T17:00:00Z")
+        self.assertTrue((before == 0).all().all())
+        self.assertAlmostEqual(at.rot_minutes_yesterday_sum.iloc[0], 88.)
+
     def test_role_change_and_season_reset(self):
         for i in range(5):
             self.add(i, replace=i >= 2)

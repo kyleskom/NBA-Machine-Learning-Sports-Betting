@@ -184,10 +184,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--injuries", action="store_true", help="Fit the experimental NBA report bundle")
+    parser.add_argument("--compare", action="store_true",
+                        help="Also compare and fit player-aware XGBoost and neural models with --injuries")
     parser.add_argument("--through", type=date.fromisoformat,
                         default=datetime.now(EASTERN).date() - timedelta(days=1),
                         help="Last game day for the deployable fit, default yesterday Eastern")
     args = parser.parse_args()
+    if args.compare and not args.injuries:
+        parser.error("--compare requires --injuries")
     if args.out is None:
         args.out = INJURY_BUNDLE.parent if args.injuries else ROOT / "Data/Backtests/forecast"
     rows, skipped = historical()
@@ -203,6 +207,9 @@ def main():
     for name, data in [(BUNDLE.name, bundle), ("evaluation.json", report)]:
         (args.out / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     print(json.dumps(report, indent=2))
+    if args.compare:
+        from .player_models import compare
+        compare(rows, args.through, args.out / "players")
 
 
 if __name__ == "__main__":

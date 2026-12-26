@@ -1,4 +1,4 @@
-"""Retrospective NBA rotation features for the moneyline study.
+"""NBA rotation features for the moneyline and totals models.
 
 Use only validated box scores on earlier Eastern dates. The archive was
 recovered later, so these are reconstructed histories. They do not certify
@@ -30,13 +30,31 @@ COLUMNS = [name for group in GROUPS.values() for name in group]
 
 # The final marker is written atomically with player rows after the NBA team
 # and player feeds reconcile. Ignore unmatched rows and other providers.
-LOGS = """
-    SELECT l.GAME_DATE, l.GAME_ID, l.TEAM_ID, l.SEASON, l.PLAYER_ID,
-           l.MIN, l.PTS, l.FGA, l.FTA, l.AST, l.TOV, l.PLUS_MINUS
-      FROM player_game_logs l JOIN player_game_finals f ON f.game_id = l.GAME_ID
-     WHERE l.SOURCE = 'nba' AND l.GAME_DATE < ?
-     ORDER BY l.GAME_DATE, l.GAME_ID, l.TEAM_ID, l.PLAYER_ID
-"""
+def prior_games(rows, path, fields, add, observed):
+    """Advance verified team history before each target day, preserving input order."""
+    if rows.empty or path is None or not Path(path).is_file():
+        return
+    days = [day.toordinal() for day in pd.to_datetime(rows.Date).dt.date]
+    identify = lru_cache(None)(team_id)
+    home, away = rows.Home.tolist(), rows.Away.tolist()
+    # Only internal column lists are interpolated. Live rows also require receipt.
+    query = f"""SELECT GAME_DATE, GAME_ID, TEAM_ID, SEASON, PLAYER_ID, MIN, PTS, FGA, FTA, {fields}
+                FROM player_game_logs JOIN player_game_finals USING(game_id)
+                WHERE SOURCE='nba' AND GAME_DATE < ?"""
+    params = [date.fromordinal(max(days)).isoformat()]
+    if observed is not None:
+        query += " AND FETCHED_AT <= ?"
+        params.append(store.timestamp(observed))
+    query += " ORDER BY GAME_DATE, GAME_ID, TEAM_ID, PLAYER_ID"
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        logs = groupby(db.execute(query, params), key=lambda row: row[:4])
+        upcoming = next(logs, None)
+        for i in sorted(range(len(rows)), key=days.__getitem__):
+            day = days[i]
+            while upcoming and date.fromisoformat(upcoming[0][0]).toordinal() < day:
+                add(*upcoming)
+                upcoming = next(logs, None)
+            yield i, day, identify(home[i]), identify(away[i])
 
 
 def _shares(games):
@@ -118,41 +136,27 @@ class _History:
         ])
 
 
-def build_rotation(rows, path=store.DB_PATH):
+def build_rotation(rows, path=store.DB_PATH, *, observed=None, totals=False):
     """Return home-minus-away estimates, explicit coverage flags and group names.
 
     Neutralize all comparisons when one team lacks a usable history. The two
     coverage flags distinguish both covered, neither covered and either side.
     An absent optional database yields no coverage without creating any files.
     """
-    values = np.zeros((len(rows), len(COLUMNS)))
     groups = {k: list(cols) for k, cols in GROUPS.items()}
-    path = Path(path).resolve()
-    if rows.empty or not path.exists():
-        return pd.DataFrame(values, columns=COLUMNS, index=rows.index), groups
-
-    dates = pd.to_datetime(rows.Date).dt.date
-    days = [d.toordinal() for d in dates]
-    identify = lru_cache(None)(team_id)
-    home, away = rows.Home.tolist(), rows.Away.tolist()
+    if totals:
+        groups["Rotation totals"] = [col + "_sum" for col in COLUMNS[2:]]
+    columns = [col for group in groups.values() for col in group]
+    values = np.zeros((len(rows), len(columns)))
     history = _History()
-    # Stream logs as sorted team games. Each new date consumes the intervening
-    # finals, including games without prices, before scoring the target slate.
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as con:
-        cursor = con.execute(LOGS, (max(dates).isoformat(),))
-        results = groupby(cursor, key=lambda row: row[:4])
-        upcoming = next(results, None)
-        for i in sorted(range(len(rows)), key=days.__getitem__):
-            day = days[i]
-            while upcoming and date.fromisoformat(upcoming[0][0]).toordinal() < day:
-                history.add(*upcoming)
-                upcoming = next(results, None)
-            h = history.project(identify(home[i]), day)
-            a = history.project(identify(away[i]), day)
-            values[i, 1] = int(h is not None) - int(a is not None)
-            if h is not None and a is not None:
-                values[i, 0] = 1.
-                values[i, 2:] = h - a
+    for i, day, home, away in prior_games(rows, path, "AST, TOV, PLUS_MINUS", history.add, observed):
+        h, a = history.project(home, day), history.project(away, day)
+        values[i, 1] = int(h is not None) - int(a is not None)
+        if h is not None and a is not None:
+            values[i, 0] = 1.
+            values[i, 2:len(COLUMNS)] = h - a
+            if totals:
+                values[i, len(COLUMNS):] = h + a
     if not np.isfinite(values).all():
         raise ValueError("Non-finite NBA rotation estimate")
-    return pd.DataFrame(values, columns=COLUMNS, index=rows.index), groups
+    return pd.DataFrame(values, columns=columns, index=rows.index), groups

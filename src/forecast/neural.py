@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from scipy.special import expit
 
 
 def _params(widths, l2, dropout, rate, epochs):
@@ -123,5 +124,24 @@ def predict_variant(train, y, test, offset_train, offset_test, params, save=None
             inference.save(path)
             reloaded = tf.keras.models.load_model(path, compile=False)
             np.testing.assert_allclose(_score(reloaded, held), probabilities, rtol=1e-6, atol=1e-7)
+            # Pure numeric inference keeps native TensorFlow startup messages
+            # out of CLI JSON and avoids initializing a training runtime per slate.
+            scale = inference.get_layer("training_scale")
+            np.savez(directory / "model.npz", *inference.get_weights(),
+                     mean=scale.mean.numpy(), std=np.sqrt(scale.variance.numpy()))
+            np.testing.assert_allclose(predict_saved(*held, directory), probabilities, rtol=1e-6, atol=1e-7)
             (directory / "params.json").write_text(json.dumps(params, indent=2, allow_nan=False) + "\n")
         return probabilities
+
+
+def predict_saved(features, offset, save):
+    """Evaluate the exported tanh layers and the linear logit correction."""
+    x, base = _inputs(features, offset)
+    with np.load(Path(save) / "model.npz", allow_pickle=False) as weights:
+        hidden = (x - weights["mean"]) / weights["std"]
+        last = len(weights.files) - 4  # mean, std and the final kernel/bias
+        for i in range(0, last + 1, 2):
+            hidden = hidden @ weights[f"arr_{i}"] + weights[f"arr_{i+1}"]
+            if i < last:
+                hidden = np.tanh(hidden)
+    return expit(base + hidden).ravel().astype(float)

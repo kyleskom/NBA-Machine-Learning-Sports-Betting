@@ -30,7 +30,13 @@ def market_probability(home, away):
 
 
 def build(frame, totals=True):
-    """All team columns describe cumulative per-game values before tipoff."""
+    """Build pregame statistics. With totals=None, include only available lines."""
+    if totals is None:
+        valid = frame.OU.notna()
+        if valid.any() and not valid.all():
+            return build(frame, False).join(build(frame[valid])[TOTAL])
+        totals = valid.all()
+
     def side(suffix, location):
         def stat(name):
             return frame[name + suffix].astype(float)

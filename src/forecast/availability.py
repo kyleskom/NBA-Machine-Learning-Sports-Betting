@@ -86,7 +86,7 @@ def allocate(weights, caps):
     return None
 
 
-def project(history, affiliations, team, day, reports):
+def project(history, affiliations, team, day, reports, *, evaluate=True):
     """Project minutes twice using the same players and earlier team appearances."""
     if not history or not reports or day - history[-1][0] > 14:
         return None
@@ -139,6 +139,8 @@ def project(history, affiliations, team, day, reports):
     lost = (base - caps).clip(min=0)
     values = [lost[fractions == 0].sum(), lost[fractions > 0].sum(), lost.max(),
               delta @ creation, delta[base < 20].sum(), delta @ perimeter]
+    if not evaluate:
+        return np.array(values), None, None, matched, []
     known = []
     for i, pid in enumerate(ids):
         prior = np.array([squad[pid][1] if pid in squad else 0. for squad in games])
@@ -214,7 +216,8 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                 if not (listed.get(h) and listed.get(a)):
                     info["status"] = "incomplete report"
                     continue
-                home, away = (project(history[t], affiliation, t, ordinal, listed[t]) for t in (h, a))
+                home, away = (project(history[t], affiliation, t, ordinal, listed[t], evaluate=evaluate)
+                              for t in (h, a))
                 if home is None or away is None:
                     info["status"] = "insufficient rotation or unresolved status"
                     continue

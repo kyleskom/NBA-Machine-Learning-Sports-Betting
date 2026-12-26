@@ -152,36 +152,35 @@ def match_frame(rows, day):
     return pd.DataFrame(data)
 
 
-def forecast(rows, day, bundle, *, injuries=False):
+def forecast(rows, day, bundle, *, injuries=False, families=()):
     if (bundle["version"] != 1 or bundle["through"] >= day.isoformat()
             or bundle["moneyline"]["name"] not in ("calibration", "moneyline")
             or bundle["totals"]["name"] not in ("intercept", "total")):
         raise ValueError("Incompatible forecast or training cutoff")
     frame = match_frame(rows, day)
     # Moneyline does not consume the total. Build totals only for posted lines.
-    x = build(frame, totals=False)
-    ml = predict(x, bundle["moneyline"])
     valid = frame.OU.notna()
-    totals = {}
-    if valid.any():
-        totals = dict(zip(frame.index[valid], predict(build(frame[valid]), bundle["totals"])))
+    x = build(frame, totals=None)
+    ml = predict(x, bundle["moneyline"])
+    totals = dict(zip(frame.index[valid], predict(x[valid], bundle["totals"]))) if valid.any() else {}
     output = [dict(row, home_probability=float(p), over_probability=totals.get(i),
                  model="v1-" + bundle["data_sha256"][:12], decision="PASS",
                  paper_side=signal(p, row["home_odds"], row["away_odds"]))
             for i, (row, p) in enumerate(zip(rows, ml, strict=True))]
-    if injuries:
+    if injuries or families:
         from .injuries import apply
-        return apply(output, frame, day)
+        return apply(output, frame, day, families=families, base=x)
     return output
 
 
-def predict_all(books, *, injuries=False):
+def predict_all(books, *, injuries=False, families=()):
     now = datetime.now(timezone.utc)
     result = board(books, now)
     all_rows = [row for rows in result.values() for row in rows]
     if not all_rows:
         return result
-    output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()), injuries=injuries)
+    output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()),
+                      injuries=injuries, families=families)
     ready = datetime.now(timezone.utc)
     if any((ready - datetime.fromisoformat(row["observed"])).total_seconds() > 120 for row in output):
         raise RuntimeError("Refresh took too long. Retry for current prices.")
@@ -189,5 +188,5 @@ def predict_all(books, *, injuries=False):
             for book in result}
 
 
-def predict_today(sportsbook, *, injuries=False):
-    return predict_all([sportsbook], injuries=injuries)[sportsbook]
+def predict_today(sportsbook, *, injuries=False, families=()):
+    return predict_all([sportsbook], injuries=injuries, families=families)[sportsbook]

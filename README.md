@@ -114,6 +114,29 @@ The collector reads official NBA injury PDFs and saves the daily lineup feed sep
 
 Historical training uses the 4:30 pm Eastern publication slot with a 4:45 pm cutoff. Live predictions require publication and local receipt by the price observation, a report no older than 60 minutes, at least 30 minutes until tip, entries for both teams and usable earlier rotations. Live report times may differ from the training window. Unmatched players receive no adjustment. If coverage fails, the command labels the standard model and gives the reason in `injury_status`. An absent candidate bundle requires training first. Historical pricing time is unverified and improved game forecast accuracy is uncertain. Real-money output stays at PASS.
 
+### Compare XGBoost and neural forecasts with player data
+
+After the injury setup above, use Python 3.11 and the full dependencies. The comparison runs offline and prints the results of all three feature sets for each model and market.
+
+```bash
+python -m pip install -r requirements.txt
+python -m src.forecast.train --injuries --compare
+cat Models/candidates/injuries/players/neural-seeds.csv
+```
+
+The `players/` directory also contains `evaluation.csv` by season, `predictions.csv` with individual decisions and returns, and `models.json` with the selected settings, input order and training cutoff. The fitted weights stay local. [Read the matched results and limitations](docs/PLAYER_ACCURACY.md#player-and-injury-model-comparison).
+
+After refreshing player logs and injury reports, run either model or compare both at one price snapshot.
+
+```bash
+python main.py --injuries -xgb -odds=fanduel
+python main.py --injuries -nn -odds=fanduel
+python main.py --injuries -A -odds=fanduel --json
+python main.py --injuries -A  # enter prices manually
+```
+
+Covered games receive a separate forecast per requested family. An uncovered game returns one standard forecast and a reason. Use `--injuries` alone for the logistic model. Without `--injuries`, the existing team-only flags retain their original behavior.
+
 ### Inspect both forecasts offline
 
 With the pregame and injury tables prepared, run these from the repository root in the Python 3.11 environment with `requirements.txt` installed. No sportsbook feed or paper ledger is needed.

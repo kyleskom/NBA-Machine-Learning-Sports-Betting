@@ -4,30 +4,19 @@ Use prior NBA finals only. Recovered history can postdate a decision, so
 these features do not establish that the feed was available in live trading.
 """
 from collections import Counter, defaultdict, deque
-from contextlib import closing
 from datetime import date
-from itertools import groupby
-from pathlib import Path
-import sqlite3
 
 import numpy as np
 import pandas as pd
 
-from src.Players.identity import team_id
 from src.Players.store import DB_PATH
+from .rotation import prior_games
 
 SIDE = {
     "Player form": ["form_scoring", "form_playmaking", "form_perimeter"],
     "Player roles": ["form_redistribution", "form_concentration"],
 }
 GROUPS = {**SIDE, **{k + " totals": [c + "_sum" for c in v] for k, v in SIDE.items()}}
-SQL = """
-    SELECT GAME_DATE, GAME_ID, TEAM_ID, SEASON, PLAYER_ID, MIN,
-           PTS, FGA, FTA, FG3A, AST, TOV
-    FROM player_game_logs JOIN player_game_finals USING(game_id)
-    WHERE SOURCE='nba' AND GAME_DATE < ?
-    ORDER BY GAME_DATE, GAME_ID, TEAM_ID, PLAYER_ID
-"""
 
 
 class _Player:
@@ -100,7 +89,7 @@ def _project(team, day, teams, players, affiliations):
     return np.array([scoring, passing, perimeter, redistribution, concentration])
 
 
-def build_form(rows, path=DB_PATH):
+def build_form(rows, path=DB_PATH, *, observed=None):
     """Home less away for moneylines, combined exposures for totals.
 
     Unsupported comparisons are neutral zeros. The recent form measures are
@@ -109,38 +98,27 @@ def build_form(rows, path=DB_PATH):
     groups = {label: list(columns) for label, columns in GROUPS.items()}
     columns = [c for values in groups.values() for c in values]
     out = np.zeros((len(rows), len(columns)))
-    if rows.empty or path is None or not Path(path).is_file():
-        return pd.DataFrame(out, index=rows.index, columns=columns), groups
-
-    dates = pd.to_datetime(rows.Date).dt.date
     teams = defaultdict(lambda: deque(maxlen=15))
     players = defaultdict(_Player)
     affiliations = {}
-    games = list(zip(dates, rows.Home, rows.Away, strict=True))
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        records = db.execute(SQL, (max(dates).isoformat(),))
-        logs = groupby(records, key=lambda record: record[:4])
-        upcoming = next(logs, None)
-        for i, (day, home, away) in sorted(enumerate(games), key=lambda item: item[1][0]):
-            while upcoming and date.fromisoformat(upcoming[0][0]) < day:
-                (played, _, team, season), squad = upcoming
-                when = date.fromisoformat(played).toordinal()
-                usage = {}
-                for record in squad:
-                    pid = record[4]
-                    # A roster observation can establish a team change even
-                    # when the source rounds a brief stint to zero minutes.
-                    affiliations[pid] = team
-                    # Keep recorded offensive events without inventing minutes.
-                    # An empty line alone cannot establish an appearance.
-                    if not any(record[5:]):
-                        continue
-                    usage[pid] = players[pid].update(when, *record[5:])
-                teams[team].append((when, season, usage))
-                upcoming = next(logs, None)
-            h, a = (_project(team_id(t), day.toordinal(), teams, players, affiliations) for t in (home, away))
-            if h is not None and a is not None:
-                out[i] = np.concatenate([h - a, h + a])
+
+    def add(key, squad):
+        played, _, team, season = key
+        when = date.fromisoformat(played).toordinal()
+        usage = {}
+        for record in squad:
+            pid = record[4]
+            # A zero-minute transfer updates affiliation. Count an appearance
+            # only if minutes or offensive events were actually recorded.
+            affiliations[pid] = team
+            if any(record[5:]):
+                usage[pid] = players[pid].update(when, *record[5:])
+        teams[team].append((when, season, usage))
+
+    for i, day, home, away in prior_games(rows, path, "FG3A, AST, TOV", add, observed):
+        h, a = (_project(t, day, teams, players, affiliations) for t in (home, away))
+        if h is not None and a is not None:
+            out[i] = np.concatenate([h - a, h + a])
     if not np.isfinite(out).all():
         raise ValueError("Nonfinite player form estimate")
     return pd.DataFrame(out, index=rows.index, columns=columns), groups
