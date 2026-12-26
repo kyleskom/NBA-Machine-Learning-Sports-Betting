@@ -83,6 +83,10 @@ The builder matches teams by canonical name and uses a strictly earlier snapshot
 - The built-in scraper supplied 74 FanDuel finals for December 15–25, including two on December 25. It returned no boards for October 20–December 14 or the missing late 2024 playoff date checked. No outside archive or imputed payout prices were used. Rerun the collector after games finish. A successful fetch does not guarantee a complete slate.
 - `dataset_pregame` contains 17,863 games. The default fit uses 17,852 after excluding nine suspect price pairs and two same-day finals. The latest eligible game was December 23. The totals fit excludes 182 more pushes. Older derived tables remain for reference and may contain same-day leakage.
 
+## Local player and model research
+
+The [player and schedule study](docs/MONEYLINE_STUDY.md) compares neural networks, XGBoost, ExtraTrees, logistic regression and blends across expanding seasons. It includes the NBA player backfill, two offline feature heat maps, simulated returns and limits on historical prices. Follow the [reproduction steps](docs/MONEYLINE_STUDY.md#reproduce-locally) with the full Python dependencies. This is a separate research pipeline. The CLI forecast and paper policy are unchanged.
+
 ## Optional team-only models
 
 ```bash
