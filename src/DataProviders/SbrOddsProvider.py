@@ -1,45 +1,40 @@
-from sbrscrape import Scoreboard
+"""Bound the entire third-party scrape, including its internal fallback calls."""
+import json
+import subprocess
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+
+def scoreboard(day):
+    # sbrscrape 0.0.12 does not expose request timeouts. Isolate its unbounded
+    # calls outside the web process without monkey-patching global requests.
+    script = ("import json,sys; from sbrscrape import Scoreboard; "
+              "print(json.dumps(Scoreboard(sport='NBA', date=sys.argv[1]).games))")
+    try:
+        result = subprocess.run([sys.executable, "-c", script, day.isoformat()],
+                                capture_output=True, text=True, check=True, timeout=20)
+        games = json.loads(result.stdout)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        raise RuntimeError("Sportsbook data unavailable") from exc
+    if not isinstance(games, list) or not all(isinstance(g, dict) for g in games):
+        raise ValueError("Invalid sportsbook response")
+    return games
 
 
 class SbrOddsProvider:
-    """ Abbreviations dictionary for team location which are sometimes saved with abbrev instead of full name.
-    Moneyline options name require always full name
-    Returns:
-        string: Full location name
-    """
-
-    def __init__(self, sportsbook="fanduel"):
-        sb = Scoreboard(sport="NBA")
-        self.games = sb.games if hasattr(sb, 'games') else []
+    def __init__(self, sportsbook="fanduel", day=None):
         self.sportsbook = sportsbook
+        self.games = scoreboard(day or datetime.now(ZoneInfo("America/New_York")).date())
 
     def get_odds(self):
-        """Function returning odds from Sbr server's json content
-
-        Returns:
-            dictionary: [home_team_name + ':' + away_team_name: { home_team: money_line_odds, away_team: money_line_odds }, under_over_odds: val]
-        """
-        dict_res = {}
+        result = {}
         for game in self.games:
-            # Get team names
-            home_team_name = game['home_team'].replace("Los Angeles Clippers", "LA Clippers")
-            away_team_name = game['away_team'].replace("Los Angeles Clippers", "LA Clippers")
-
-            money_line_home_value = money_line_away_value = totals_value = None
-
-            # Get money line bet values
-            if self.sportsbook in game['home_ml']:
-                money_line_home_value = game['home_ml'][self.sportsbook]
-            if self.sportsbook in game['away_ml']:
-                money_line_away_value = game['away_ml'][self.sportsbook]
-
-            # Get totals bet value
-            if self.sportsbook in game['total']:
-                totals_value = game['total'][self.sportsbook]
-
-            dict_res[home_team_name + ':' + away_team_name] = {
-                'under_over_odds': totals_value,
-                home_team_name: {'money_line_odds': money_line_home_value},
-                away_team_name: {'money_line_odds': money_line_away_value}
+            home, away = (game[k].replace("Los Angeles Clippers", "LA Clippers")
+                          for k in ("home_team", "away_team"))
+            result[f"{home}:{away}"] = {
+                "under_over_odds": game.get("total", {}).get(self.sportsbook),
+                home: {"money_line_odds": game.get("home_ml", {}).get(self.sportsbook)},
+                away: {"money_line_odds": game.get("away_ml", {}).get(self.sportsbook)},
             }
-        return dict_res
+        return result

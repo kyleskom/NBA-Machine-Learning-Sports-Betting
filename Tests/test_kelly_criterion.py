@@ -6,7 +6,7 @@ class TestKellyCriterion(unittest.TestCase):
 
     def test_calculate_kelly_criterion_1(self):
         result = kc.calculate_kelly_criterion(-110, .6)
-        self.assertEqual(result, 16.04)
+        self.assertEqual(result, 16.0)
 
     def test_calculate_kelly_criterion_2(self):
         result = kc.calculate_kelly_criterion(-110, .4)

@@ -35,7 +35,9 @@ class DummyScoreboard:
 
 def build_game():
     return {
+        "status": "final",
         "home_team": "Team A",
+        "status": "final",
         "away_team": "Team B",
         "total": {"fanduel": 210.5},
         "away_spread": {"fanduel": -3.5},
@@ -101,25 +103,49 @@ class TestGetOddsData(unittest.TestCase):
             dates = get_odds_data.get_existing_dates(con, "2025-26")
         self.assertEqual(dates, {date(2025, 10, 1), date(2025, 10, 2)})
 
-    def test_get_teams_last_played(self):
+    def test_ignore_bad_finals_missing_odds_and_wrong_date(self):
+        invalid = [
+            {"status": "scheduled"}, {"status": None}, {"status": "4th 1:05"},
+            {"home_score": 100}, {"total": {"fanduel": 2.0}}, {"away_score": 0},
+            {"home_ml": {"fanduel": 0}}, {"date": "2025-01-01T00:15:00Z"},
+        ]
+        for change in invalid:
+            with self.subTest(change=change):
+                rows, last = [], {}
+                get_odds_data.append_game_rows(rows, date(2025, 1, 1), dict(build_game(), **change),
+                                               "fanduel", last)
+                self.assertEqual((rows, last), ([], {}))
+
+    def test_incremental_repairs_partial_day_and_updates_subsequent_rest(self):
+        config = {"start_date": "2025-10-01", "end_date": "2026-06-21"}
         with sqlite3.connect(":memory:") as con:
-            con.execute('CREATE TABLE "2025-26" (Date TEXT, Home TEXT, Away TEXT)')
-            con.execute(
-                'INSERT INTO "2025-26" (Date, Home, Away) VALUES (?, ?, ?)',
-                ("2025-10-01", "Team A", "Team B"),
-            )
-            con.execute(
-                'INSERT INTO "2025-26" (Date, Home, Away) VALUES (?, ?, ?)',
-                ("2025-10-03", "Team A", "Team C"),
-            )
-            con.execute(
-                'INSERT INTO "2025-26" (Date, Home, Away) VALUES (?, ?, ?)',
-                ("2025-10-02", "Team B", "Team C"),
-            )
-            teams_last_played = get_odds_data.get_teams_last_played(con, "2025-26", date(2025, 10, 4))
-        self.assertEqual(teams_last_played["Team A"], date(2025, 10, 3))
-        self.assertEqual(teams_last_played["Team B"], date(2025, 10, 2))
-        self.assertEqual(teams_last_played["Team C"], date(2025, 10, 3))
+            partial = dict(build_row("2025-10-01"), Points=0, Win_Margin=0, ML_Home=-140)
+            pd.DataFrame([partial, build_row("2025-10-02")]).to_sql("odds_2025-26", con, index=False)
+            first = dict(build_game(), status="Final/OT", date="2025-10-02T02:00:00Z")
+            other = dict(build_game(), home_team="Team C", away_team="Team D",
+                         date="2025-10-02T01:05:00Z",
+                         under_odds={"fanduel": -115}, over_odds={"fanduel": -105})
+
+            def scoreboard(day):
+                return DummyScoreboard([first, other, first] if day.day == 1 else [])
+
+            with mock.patch.object(get_odds_data, "fetch_scoreboard", side_effect=scoreboard) as fetch, \
+                 mock.patch.object(get_odds_data.time, "sleep"):
+                for _ in range(2):
+                    get_odds_data.backfill_season(con, "2025-26", config, "fanduel",
+                                                  date(2025, 10, 3), incremental=True)
+                self.assertEqual(fetch.call_count, 6)
+            rows = con.execute('SELECT Date, Home, Points, ML_Home, Days_Rest_Home '
+                               'FROM "odds_2025-26" ORDER BY Date, Home').fetchall()
+            self.assertEqual(rows, [("2025-10-01", "Team A", 210, -140, 7),
+                                    ("2025-10-01", "Team C", 210, -150, 7),
+                                    ("2025-10-02", "Team A", 210, -150, 1)])
+            prices = con.execute('SELECT Sportsbook, TipUTC, UnderOdds, OverOdds '
+                                 'FROM "odds_2025-26" ORDER BY Date, Home').fetchall()
+            self.assertEqual(prices, [
+                (None, None, None, None), ("fanduel", "2025-10-02T01:05:00+00:00", -115, -105),
+                (None, None, None, None),
+            ])
 
     def test_append_game_rows_updates_days_rest(self):
         game_rows = []

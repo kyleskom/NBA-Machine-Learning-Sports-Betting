@@ -18,7 +18,7 @@ games_header = {
 
 data_headers = {
     "Accept": "*/*",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Accept-Language": "en-US,en;q=0.9",
     "Connection": "keep-alive",
     "Origin": "https://www.nba.com",
@@ -32,28 +32,22 @@ data_headers = {
 
 
 def get_json_data(url):
-    raw_data = requests.get(url, headers=data_headers)
-    try:
-        json = raw_data.json()
-    except Exception as e:
-        print(e)
-        return {}
-    return json.get('resultSets')
+    raw_data = requests.get(url, headers=data_headers, timeout=(5, 20))
+    raw_data.raise_for_status()
+    return raw_data.json()['resultSets']
 
 
 def get_todays_games_json(url):
-    raw_data = requests.get(url, headers=games_header)
+    raw_data = requests.get(url, headers=games_header, timeout=(5, 20))
+    raw_data.raise_for_status()
     json = raw_data.json()
     return json.get('gs').get('g')
 
 
 def to_data_frame(data):
-    try:
-        data_list = data[0]
-    except Exception as e:
-        print(e)
-        return pd.DataFrame(data={})
-    return pd.DataFrame(data=data_list.get('rowSet'), columns=data_list.get('headers'))
+    if not data:
+        return pd.DataFrame()
+    return pd.DataFrame(data=data[0]['rowSet'], columns=data[0]['headers'])
 
 
 def create_todays_games(input_list):

@@ -48,7 +48,7 @@ class TestGetData(unittest.TestCase):
 
     def test_fetch_data_retries_until_non_empty(self):
         df_empty = pd.DataFrame(data={})
-        df_ok = pd.DataFrame({"A": [1]})
+        df_ok = pd.DataFrame([dict(TEAM_ID=1, TEAM_NAME="Team A", GP=2, W=1, L=1, PTS=102)])
         with mock.patch.object(get_data, "get_json_data", return_value={"resultSets": []}) as mock_json, \
              mock.patch.object(get_data, "to_data_frame", side_effect=[df_empty, df_ok]), \
              mock.patch.object(get_data.time, "sleep"):
@@ -84,4 +84,13 @@ class TestGetData(unittest.TestCase):
                  mock.patch.object(get_data.time, "sleep"):
                 get_data.main(config=config, db_path=db_path, today=date(2025, 10, 3))
 
-            self.assertEqual(called_dates, [date(2025, 10, 2), date(2025, 10, 3)])
+            self.assertEqual(called_dates, [date(2025, 10, 2)])
+
+
+    def test_fetch_retries_network_failure_then_rejects_invalid_schema(self):
+        with mock.patch.object(get_data, "get_json_data", side_effect=[
+            get_data.requests.Timeout(), [{"rowSet": [[1]], "headers": ["A"]}], [],
+        ]) as fetch, mock.patch.object(get_data.time, "sleep"):
+            df = get_data.fetch_data("http://example.com", date(2025, 1, 1), "2025", "2025-26")
+        self.assertTrue(df.empty)
+        self.assertEqual(fetch.call_count, get_data.MAX_RETRIES)

@@ -1,103 +1,140 @@
-# NBA Sports Betting Using Machine Learning
-<img src="https://github.com/kyleskom/NBA-Machine-Learning-Sports-Betting/blob/master/Screenshots/output.png" width="1010" height="292" />
+# NBA pregame forecasts and paper betting
 
-## Overview
-This project predicts NBA game winners and totals (over/under) using team stats and sportsbook odds. It pulls team data from 2007-08 through the current season, builds matchup features, and runs trained models to estimate win probabilities and totals outcomes. It also outputs expected value and optional Kelly Criterion stake sizing.
-
-## Features
-- Moneyline and totals predictions (XGBoost and Neural Net models).
-- Expected value calculation and optional Kelly Criterion sizing.
-- Odds ingest from supported sportsbooks or manual input.
-- Data processing pipeline and model training scripts.
-- Flask web app for browsing outputs.
-
-## How it works
-1. **Collect stats and odds**: `Get_Data` pulls daily team stats from NBA endpoints and stores them in SQLite. `Get_Odds_Data` pulls sportsbook odds and scores from SBR and stores them in a separate SQLite DB.
-2. **Build game features**: `Create_Games` merges team stats, odds, scores, and days-rest into a training dataset.
-3. **Train models**: XGBoost/NN scripts in `src/Train-Models` fit moneyline and totals models.
-4. **Predict today**: `main.py` fetches today’s schedule, builds matchup features, loads trained models, and prints predictions, expected value, and optional Kelly Criterion sizing.
-
-## Requirements
-- Python 3.11
-- Packages: Tensorflow, XGBoost, NumPy, Pandas, Colorama, Tqdm, Requests, Scikit-learn
-
-Install dependencies:
-```bash
-pip3 install -r requirements.txt
-```
+Estimate moneyline probabilities and the probability of going over a posted total. The CLI and Flask board share the same models, prices and team statistics. **Real-money decisions stay at PASS.** The optional paper ledger simulates fixed stakes locally. There is no bet placement.
 
 ## Quick start
-```bash
-python3 main.py -xgb -odds=fanduel
-```
 
-Odds will be fetched automatically when `-odds` is provided. Supported books:
-`fanduel`, `draftkings`, `betmgm`, `pointsbet`, `caesars`, `wynn`, `bet_rivers_ny`
-
-If `-odds` is omitted, the script will prompt for manual odds and totals.
-
-Optional flags:
-- `-nn` run neural network model
-- `-xgb` run XGBoost model
-- `-A` run all models
-- `-kc` show Kelly Criterion bankroll fraction
-
-## Flask web app
-<img src="https://github.com/kyleskom/NBA-Machine-Learning-Sports-Betting/blob/master/Screenshots/Flask-App.png" width="922" height="580" />
+Run from the repository root using Python 3.11.
 
 ```bash
-cd Flask
-flask --debug run
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-forecast.txt
+python main.py -odds=fanduel
+python main.py -odds=draftkings --json
+python main.py                       # manually enter prices for upcoming games
+python -m flask --app Flask.app run
 ```
 
-## Data pipeline and training
+The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. Player availability does not enter the models.
+
+Books and coverage depend on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
+
+## Evaluation
+
+[Full report](Models/evaluation.json) · [Forecast coefficients and input fingerprint](Models/forecast.json)
+
+| Evaluation period | Games | Team-only accuracy | Favorite accuracy | Forecast accuracy | Forecast / market log loss | Paper bets | Net units |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Oct 24, 2025 – Jun 13, 2026 | 1,306 | 68.99% | 68.45% | 68.68% | 0.57665 / 0.57626 | 1 | −1 |
+| Dec 15–25, 2026, partial | 74 | 63.51% | 68.92% | 68.92% | 0.61319 / 0.61334 | 0 | 0 |
+
+The market benchmark removes the book margin by normalizing both implied probabilities. Lower log loss is better. On 2025–26 the team-only logistic model got the most winners right but lost 106.06 units on 1,001 simulated bets. The default model gave probabilities much closer to the market. One qualifying bet cannot establish a profitable edge. The totals model got 49.54% right in 2025–26 and 55.41% in the small current sample, excluding pushes. No totals returns are claimed.
+
+The moneyline model uses regularized logistic regression with market log odds as a starting point. It adjusts for favorite strength, early-season uncertainty in net rating and win rate, effective shooting, turnovers, offensive rebounding, free throws, rest and back-to-backs. Totals use the offered line, scoring relative to the line, estimated pace, three-point attempt share, fatigue and matchup imbalance. Pushes are excluded only from fitting and evaluating the binary totals outcome.
+
+We choose the model and penalty using pooled log loss on expanding validation seasons starting in 2022, 2023 and 2024. Each following October starts a new evaluation block fitted on earlier dates only. Historical lines lack verified quote times. These are retrospective comparisons on development data, including a previously reviewed 2025–26 season. Actual execution, slippage, lineup availability and attainable returns remain unverified.
+
+## Capture and settle paper observations
+
 ```bash
-# Create/update datasets
-cd src/Process-Data
-python -m Get_Data
-python -m Get_Odds_Data
-python -m Create_Games
-
-# Train models
-cd ../Train-Models
-python -m XGBoost_Model_ML --dataset dataset_2012-26 --trials 100 --splits 5 --calibration sigmoid
-python -m XGBoost_Model_UO --dataset dataset_2012-26 --trials 100 --splits 5 --calibration sigmoid
-python -m NN_Model_ML
-python -m NN_Model_UO
-python -m Logistic_Regression_ML --dataset dataset_2012-26_new --trials 50 --splits 5 --calibration sigmoid
-python -m Logistic_Regression_UO --dataset dataset_2012-26_new --trials 50 --splits 5 --calibration sigmoid
+python main.py -odds=fanduel --record
+python -m src.Process-Data.Get_Odds_Data --sportsbook fanduel
+python main.py --settle
 ```
 
-### Neural network notes
-- The current NN training scripts are the original versions with hard-coded dataset and model paths.
-- They train on `dataset_2012-24_new` and save into `Models/` with timestamped names.
-- If you want configurable flags or feature/scaler sidecars, switch back to the newer NN scripts.
+Each book, matchup, day and model keeps its first observation, including passes. Timestamps record local retrieval. Provider publication times are unknown. The paper rule risks one unit on the higher estimated moneyline return when it reaches 2% per unit. Settlement uses the original price and a matching local final. Games missing a final or rescheduled to another date remain open. Results across books may overlap. The ignored `Data/paper.sqlite` file stays local.
 
-### Backfilling missing data
-Get_Data normally fetches only new dates in the current season. To fill missing dates:
+## Refresh and reproduce
+
 ```bash
-cd src/Process-Data
-python -m Get_Data --backfill
+# Collect prior-day NBA stats and recent complete sportsbook results
+python -m src.Process-Data.Get_Data
+python -m src.Process-Data.Get_Odds_Data --sportsbook fanduel
+# Revisit a configured season when needed
+python -m src.Process-Data.Get_Data --backfill --season 2026-27
+python -m src.Process-Data.Get_Odds_Data --backfill --season 2026-27 --sportsbook fanduel
+# Rebuild the separate pregame table and run the experiment
+python -m src.Process-Data.Create_Games
+python -m src.forecast.train --through 2026-12-24
 ```
 
-To backfill a single season:
+The last command writes candidate coefficients, evaluation JSON and game-by-game predictions to `Data/Backtests/forecast/`. Omit `--through` to fit through yesterday Eastern. This cutoff applies to the deployable fit. Evaluation always uses separate chronological fits and can include later completed games. Review the report and prospective paper results before replacing `Models/forecast.json` and `Models/evaluation.json`. Training never auto-promotes candidates.
+
+The builder matches teams by canonical name and uses a strictly earlier snapshot in the season, at most seven days old. Live inference requires yesterday's local snapshot or an NBA query ending yesterday. Rest uses recorded finals and recent increments in regular-season games played, capped at seven days. The model caps the rest feature at four. NBA regular-season cumulative stats freeze during the playoffs. Missing market rows, season openers without history, and unavailable snapshots reduce coverage.
+
+### Data included in this revision
+
+- `TeamData.sqlite` contains 4,600 daily tables through December 24, 2026. The refresh added 280 dates including the 2024 playoffs, the rest of 2025–26 and the current season.
+- `OddsData.sqlite` reconciles the two 2023–24 tables and restores 768 additional games through June 13, 2026 from the repository's `2026/major` archive. All 554 overlapping games agreed on scores, both moneylines and the total. Older odds generally lack book identifiers and timestamps.
+- The built-in scraper supplied 74 FanDuel finals for December 15–25, including two on December 25. It returned no boards for October 20–December 14 or the missing late 2024 playoff date checked. No outside archive or imputed payout prices were used. Rerun the collector after games finish. A successful fetch does not guarantee a complete slate.
+- `dataset_pregame` contains 17,863 games. The default fit uses 17,852 after excluding nine suspect price pairs and two same-day finals. The latest eligible game was December 23. The totals fit excludes 182 more pushes. Older derived tables remain for reference and may contain same-day leakage.
+
+## Optional team-only models
+
 ```bash
-cd src/Process-Data
-python -m Get_Data --backfill --season 2025-26
+python -m pip install -r requirements.txt
+python main.py -xgb -odds=fanduel
+python main.py -nn -odds=fanduel
+python main.py -A -odds=fanduel
+python scripts/check_feature_alignment.py --dataset dataset_pregame
+
+python -m src.Train-Models.XGBoost_Model_ML --trials 3
+python -m src.Train-Models.XGBoost_Model_UO --trials 3
+python -m src.Train-Models.NN_Model_ML --trials 3
+python -m src.Train-Models.NN_Model_UO --trials 3
+python -m src.Train-Models.Logistic_Regression_ML --trials 3
+python -m src.Train-Models.Logistic_Regression_UO --trials 3
 ```
 
-### Backfilling odds data
-Get_Odds_Data normally fetches only new dates in the current season. To fill missing odds dates:
+The XGBoost and neural network flags load retrained pairs in `Models/pregame/` via checksums and class mappings in `src/Utils/legacy_models.json`. They have a separate 1,791-game test tail starting March 4, 2025. Moneyline accuracy was 68.62% for XGBoost and 67.34% for the neural network. Three-class totals accuracy was 50.53% and 49.97%. Neural outputs are uncalibrated. The optional `-kc` diagnostic displays theoretical full Kelly percentages on these team-only runs. It ignores estimation uncertainty and concurrent exposure.
+
+New team candidates and metadata go to `Models/candidates/`. Logistic runs only report metrics. Original models, including old calibration pickles, are historical references and are never discovered or loaded automatically.
+
+## Offline data validation
+
+Run the unit tests, including deterministic date coverage for every stored year:
+
 ```bash
-cd src/Process-Data
-python -m Get_Odds_Data --backfill
+python -m unittest discover -s Tests -v
 ```
 
-To backfill a single season:
+Audit the SQLite databases before training:
+
 ```bash
-cd src/Process-Data
-python -m Get_Odds_Data --backfill --season 2025-26
+python scripts/check_data_quality.py --dates-per-year 4 --report /tmp/nba-data-quality.json
+# Optional: limit the derived datasets (all source odds seasons are still checked)
+python scripts/check_data_quality.py --dataset dataset_pregame
+# Run the same strict gate through unittest
+NBA_VALIDATE_STORED_DATA=1 python -m unittest Tests.test_historical_data_quality -v
 ```
+
+The audit opens all databases read-only. It screens **all game rows** in the
+canonical odds tables and selected datasets, then selects four distinct game dates
+spread from the beginning to the end of **every calendar year** (all available
+dates if fewer than four exist). Historical odds tables with unconverted dates
+are superseded by their `_new` versions using the dataset builder's precedence.
+The JSON report records the exact dates, sources, row positions, and findings.
+
+Checks include finite numeric features, parseable dates, duplicate matchups,
+score/margin consistency, winner and UNDER/OVER/PUSH labels, positive integer
+rest days, 30 distinct teams, shooting/rebounding arithmetic, records, percentages,
+and ranks. Sampled dataset rows are compared with source odds and named team
+snapshot rows. Game-day GP increases matching training features flag potential
+postgame information leakage. This detects suspicious cutoffs; it does not certify
+the exact timestamp at which a snapshot was available.
+
+Combined scores outside 120–400 and totals outside 120–350 are **review thresholds**,
+not automatic corrections or proof that a historical result is impossible.
+Consistency between local sources also cannot establish independent factual
+accuracy; flagged rows should be checked against an authoritative game record.
+
+Exit status is 0 for no findings, 1 for findings, and 2 for an audit/configuration
+failure. The current committed databases contain known anomalies, so the strict
+audit currently returns 1. The strict unittest gate is opt-in so ordinary code
+tests can run while data is being repaired; it has no allowlist for existing bad
+rows. No checks rewrite or silently discard source data.
 
 ## Contributing
+
 Contributions are welcome. If you change model behavior or data pipelines, add a note in the README and update any related scripts or docs.

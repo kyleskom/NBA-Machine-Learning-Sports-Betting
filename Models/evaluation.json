@@ -1,0 +1,251 @@
+{
+  "validation_log_loss": {
+    "moneyline": {
+      "calibration/20": 0.597571624361886,
+      "calibration/500": 0.5975464451388088,
+      "calibration/5000": 0.5974900193430287,
+      "moneyline/20": 0.597555592079037,
+      "moneyline/500": 0.597419130471069,
+      "moneyline/5000": 0.5974108176188329
+    },
+    "totals": {
+      "total/20": 0.693160600093853,
+      "total/500": 0.6930621713930332,
+      "total/5000": 0.6930917593606584,
+      "intercept/20": 0.6932620031981401,
+      "intercept/500": 0.6932465812784695,
+      "intercept/5000": 0.6931912200664255
+    }
+  },
+  "validation_seasons": [
+    2022,
+    2023,
+    2024
+  ],
+  "excluded_bad_price": 9,
+  "minimum_ev": 0.02,
+  "stake_units": 1,
+  "tests": {
+    "2025": {
+      "reliability": [
+        {
+          "games": 20,
+          "predicted": 0.08292987900829385,
+          "observed": 0.0
+        },
+        {
+          "games": 71,
+          "predicted": 0.15974100702458874,
+          "observed": 0.14084507042253522
+        },
+        {
+          "games": 100,
+          "predicted": 0.2515100125867404,
+          "observed": 0.24
+        },
+        {
+          "games": 160,
+          "predicted": 0.34967188545566336,
+          "observed": 0.375
+        },
+        {
+          "games": 174,
+          "predicted": 0.44844772110200204,
+          "observed": 0.47126436781609193
+        },
+        {
+          "games": 201,
+          "predicted": 0.5565815426788044,
+          "observed": 0.5323383084577115
+        },
+        {
+          "games": 200,
+          "predicted": 0.6507720935530108,
+          "observed": 0.67
+        },
+        {
+          "games": 193,
+          "predicted": 0.7512763147054219,
+          "observed": 0.7823834196891192
+        },
+        {
+          "games": 152,
+          "predicted": 0.8486741303550424,
+          "observed": 0.7960526315789473
+        },
+        {
+          "games": 35,
+          "predicted": 0.923300181238758,
+          "observed": 1.0
+        }
+      ],
+      "start": "2025-10-24",
+      "end": "2026-06-13",
+      "train_end": "2025-06-22",
+      "team": {
+        "games": 1306,
+        "accuracy": 0.6898928024502297,
+        "log_loss": 0.6024444581039535,
+        "brier": 0.20721062087930153
+      },
+      "market": {
+        "games": 1306,
+        "accuracy": 0.6845329249617151,
+        "log_loss": 0.5762597941732196,
+        "brier": 0.19700090592683883
+      },
+      "moneyline": {
+        "games": 1306,
+        "accuracy": 0.6868300153139357,
+        "log_loss": 0.576649777184049,
+        "brier": 0.19717746795984606
+      },
+      "paper": {
+        "bets": 1,
+        "units": -1.0,
+        "roi": -1.0,
+        "day_bootstrap_roi_95": null,
+        "max_drawdown": 1.0
+      },
+      "team_paper": {
+        "bets": 1001,
+        "units": -106.06084446801673,
+        "roi": -0.1059548895784383,
+        "day_bootstrap_roi_95": [
+          -0.2039532667605412,
+          -0.01216154205862208
+        ],
+        "max_drawdown": 143.97200881405882
+      },
+      "market_paper": {
+        "bets": 0,
+        "units": 0.0,
+        "roi": null,
+        "day_bootstrap_roi_95": null,
+        "max_drawdown": 0.0
+      },
+      "totals": {
+        "games": 1306,
+        "accuracy": 0.49540581929555894,
+        "log_loss": 0.6931120771278809,
+        "brier": 0.24998245595933893
+      },
+      "pushes": 0,
+      "totals_coin": {
+        "games": 1306,
+        "accuracy": 0.49234303215926495,
+        "log_loss": 0.6931471805599453,
+        "brier": 0.25
+      }
+    },
+    "2026": {
+      "reliability": [
+        {
+          "games": 1,
+          "predicted": 0.18600622376456175,
+          "observed": 0.0
+        },
+        {
+          "games": 10,
+          "predicted": 0.24792483962298145,
+          "observed": 0.3
+        },
+        {
+          "games": 9,
+          "predicted": 0.3597143021036118,
+          "observed": 0.1111111111111111
+        },
+        {
+          "games": 15,
+          "predicted": 0.44852501140977985,
+          "observed": 0.3333333333333333
+        },
+        {
+          "games": 12,
+          "predicted": 0.551509017034436,
+          "observed": 0.5833333333333334
+        },
+        {
+          "games": 9,
+          "predicted": 0.6565645185810904,
+          "observed": 0.5555555555555556
+        },
+        {
+          "games": 11,
+          "predicted": 0.7494958939101896,
+          "observed": 0.6363636363636364
+        },
+        {
+          "games": 7,
+          "predicted": 0.8340301711756766,
+          "observed": 0.8571428571428571
+        }
+      ],
+      "start": "2026-12-15",
+      "end": "2026-12-25",
+      "train_end": "2026-06-13",
+      "team": {
+        "games": 74,
+        "accuracy": 0.6351351351351351,
+        "log_loss": 0.6426960901721288,
+        "brier": 0.2268656053509175
+      },
+      "market": {
+        "games": 74,
+        "accuracy": 0.6891891891891891,
+        "log_loss": 0.6133383104521932,
+        "brier": 0.21282307569788866
+      },
+      "moneyline": {
+        "games": 74,
+        "accuracy": 0.6891891891891891,
+        "log_loss": 0.6131932779926232,
+        "brier": 0.21275031216885595
+      },
+      "paper": {
+        "bets": 0,
+        "units": 0.0,
+        "roi": null,
+        "day_bootstrap_roi_95": null,
+        "max_drawdown": 0.0
+      },
+      "team_paper": {
+        "bets": 57,
+        "units": -9.97672562373521,
+        "roi": -0.1750302741006177,
+        "day_bootstrap_roi_95": null,
+        "max_drawdown": 10.61775126476085
+      },
+      "market_paper": {
+        "bets": 0,
+        "units": 0.0,
+        "roi": null,
+        "day_bootstrap_roi_95": null,
+        "max_drawdown": 0.0
+      },
+      "totals": {
+        "games": 74,
+        "accuracy": 0.5540540540540541,
+        "log_loss": 0.6932975277266802,
+        "brier": 0.2500749258327286
+      },
+      "pushes": 0,
+      "totals_coin": {
+        "games": 74,
+        "accuracy": 0.4864864864864865,
+        "log_loss": 0.6931471805599454,
+        "brier": 0.25
+      }
+    }
+  },
+  "through": "2026-12-23",
+  "data_sha256": "63019447faed48c322fdc17afc1a864ab8b7674f8abffd6b8ad1e3f03c42d517",
+  "moneyline": [
+    "moneyline",
+    5000
+  ],
+  "totals": [
+    "total",
+    500
+  ]
+}
