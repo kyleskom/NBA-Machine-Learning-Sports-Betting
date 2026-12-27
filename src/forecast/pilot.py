@@ -19,13 +19,17 @@ def start(con, calendar, now):
         id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL, fixtures TEXT NOT NULL)""")
     if con.execute("SELECT 1 FROM capture_pilot").fetchone():
         return
-    days = [day for day in sorted(calendar) if calendar[day] and
-            min(utc(g["date"]) for g in calendar[day]) - timedelta(minutes=30) > now]
-    if len(days) < LENGTH:
-        raise ValueError("Need 14 scheduled slates with all 30-minute cutoffs ahead")
-    cohort = {day.isoformat(): calendar[day] for day in days[:LENGTH]}
+    cohort = select(calendar, now)
     with con:
         con.execute("INSERT OR IGNORE INTO capture_pilot VALUES (1,?,?)", (stamp(now), json.dumps(cohort)))
+
+
+def select(calendar, now, minutes=30):
+    days = [day for day in sorted(calendar) if calendar[day] and
+            min(utc(g["date"]) for g in calendar[day]) - timedelta(minutes=minutes) > now]
+    if len(days) < LENGTH:
+        raise ValueError(f"Need 14 scheduled slates with all {minutes}-minute cutoffs ahead")
+    return {day.isoformat(): calendar[day] for day in days[:LENGTH]}
 
 
 def load(con):

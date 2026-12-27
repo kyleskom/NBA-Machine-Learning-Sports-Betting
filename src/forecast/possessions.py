@@ -1,6 +1,6 @@
 """Online, opponent-adjusted point and pace projections from earlier NBA boxes.
 
-Historical research only. Recovered finals can postdate the original decision.
+Historical research may recover finals later. Live runs also require receipt.
 Player sums miss team turnovers. Both teams share one estimated possession
 count per game, and pace and point projections use regulation-length minutes.
 """
@@ -16,7 +16,7 @@ import pandas as pd
 from scipy.special import ndtri
 
 from src.Players.identity import team_id
-from src.Players.store import DB_PATH
+from src.Players.store import DB_PATH, timestamp
 
 GROUPS = {
     "Possession ratings": [
@@ -33,15 +33,19 @@ GROUPS = {
 }
 
 
-def _games(con, through):
+def _games(con, through, observed=None):
     """Read both sides of each verified game, including games without odds."""
-    cursor = con.execute("""
+    params = [through.isoformat()]
+    query = """
         SELECT l.GAME_DATE, l.GAME_ID, l.TEAM_ID, l.OPPONENT_TEAM_ID, l.HOME_AWAY,
                f.overtimes, SUM(l.PTS), SUM(l.FGA + .44*l.FTA - l.OREB + l.TOV)
         FROM player_game_logs l JOIN player_game_finals f ON f.game_id=l.GAME_ID
         WHERE l.SOURCE='nba' AND l.GAME_DATE < ?
-        GROUP BY l.GAME_ID, l.TEAM_ID ORDER BY l.GAME_DATE, l.GAME_ID
-    """, (through.isoformat(),))
+    """
+    if observed is not None:
+        query += " AND l.FETCHED_AT <= ?"
+        params.append(timestamp(observed))
+    cursor = con.execute(query + " GROUP BY l.GAME_ID, l.TEAM_ID ORDER BY l.GAME_DATE, l.GAME_ID", params)
     for (day, gid), group in groupby(cursor, lambda r: r[:2]):
         sides = list(group)
         if len(sides) != 2 or {s[4] for s in sides} != {"HOME", "AWAY"}:
@@ -114,7 +118,7 @@ class _Ratings:
                 *(predicted_margin - margin), *(predicted_total - total)]
 
 
-def build_possessions(rows, path=DB_PATH, *, matchup=False):
+def build_possessions(rows, path=DB_PATH, *, matchup=False, observed=None):
     """Return aligned feature groups. Suffix _sum denotes a totals-only input.
 
     The no-vig probit margin proxy uses the same 12-point scale as study.py.
@@ -135,7 +139,7 @@ def build_possessions(rows, path=DB_PATH, *, matchup=False):
         slates[date.fromisoformat(day)].append((i, team_id(h), team_id(a)))
     ratings = _Ratings()
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
-        history = _games(con, max(slates))
+        history = _games(con, max(slates), observed)
         game = next(history, None)
         for day in sorted(slates):
             while game is not None and game[0] < day:

@@ -63,6 +63,16 @@ class TestPossessions(unittest.TestCase):
         x, _ = build_possessions(self.rows, self.path)
         self.assertTrue((x.poss_attack > 0).all())
 
+    def test_live_receipt_limit_excludes_late_boxes(self):
+        self.game(1, "2025-11-29", 120, 100)
+        self.con.execute("ALTER TABLE player_game_logs ADD COLUMN FETCHED_AT TEXT")
+        self.con.execute("UPDATE player_game_logs SET FETCHED_AT='2025-12-01T18:00:00.000000+00:00'")
+        self.con.commit()
+        before, _ = build_possessions(self.rows, self.path, matchup=True, observed="2025-12-01T17:59:59Z")
+        after, _ = build_possessions(self.rows, self.path, matchup=True, observed="2025-12-01T18:00:00Z")
+        self.assertTrue((before == 0).all().all())
+        self.assertTrue((after.tempo > 0).all())
+
     def test_overtime_normalization(self):
         self.game(1, "2025-12-01", 144, 96)
         normal, _ = build_possessions(self.rows, self.path)

@@ -8,7 +8,7 @@ from .http import FeedError, get_bytes, get_json_with_metadata
 from .identity import TEAM_NAMES, team_id
 
 EASTERN = ZoneInfo("America/New_York")
-PDF_PARSER_VERSION = "nba_official_pdf_v5"
+PDF_PARSER_VERSION = "nba_official_pdf_v6"
 PDF_URL = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{:%Y-%m-%d_%I_%M%p}.pdf"
 LINEUP_URL = "https://stats.nba.com/js/data/leaders/00_daily_lineups_{:%Y%m%d}.json"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -21,9 +21,9 @@ REPORT_TIME = re.compile(r"Injury\s*Report:\s*(\d+/\d+/\d{2}\s+\d+:\d+\s*[AP]M)"
 LIMIT = re.compile(r"\b(\d{1,2})[- ]minutes?\s+(?:limit|restriction|cap)\b", re.I)
 SECOND_INJURY = re.compile(
     r"(?:Strain|Sprain|Management),\s*(?:Left|Right)\s*(?:Ankle|Knee)\s+(?:Strain|Sprain)"
-    r"|(?:Bone )?Bruise, (?:Left )?Heel Contusion|Soreness, R Foot Inflammation"
+    r"|(?:Bone )?Bruise, (?:Left\s*)?Heel Contusion|Soreness, R Foot Inflammation"
     r"|(?:Tightness|Contusion|Tear), Injury Management|Contusion; Right knee, MCL Sprain"
-    r"|\(Nasal Fracture, Face Mask\)", re.I)
+    r"|Management, Right Hip Soreness|\(Nasal Fracture, Face Mask\)", re.I)
 
 
 def utc_now():
@@ -77,10 +77,15 @@ def _parse_official_injury_text(text, game_date):
                 page_break = (i >= 3 and prefix.lstrip().startswith("Page ")
                               and REPORT_TIME.search(lines[i - 1]) and records
                               and records[-1]["reason"].startswith("Injury/Illness")
-                              and records[-1]["reason"].endswith(";") and PLAYER.search(lines[i - 3])
-                              and i + 1 < len(lines) and lines[i + 1].startswith(" " * column + "Injury/Illness"))
-                if not (SECOND_INJURY.fullmatch(line) and records and records[-1]["team_id"] == team
-                        and (same_page or page_break)):
+                              and PLAYER.search(lines[i - 3]) and i + 1 < len(lines))
+                # December 2023 splits this diagnosis over three lines and two pages.
+                wrapped = (page_break and records[-1]["reason"].endswith("Knee, Heel; Left")
+                           and line == "Knee Bone Bruise, Left Heel"
+                           and lines[i + 1].rstrip() == " " * column + "Contusion")
+                continuation = (page_break and records[-1]["reason"].endswith(";")
+                                and lines[i + 1].startswith(" " * column + "Injury/Illness"))
+                if not (records and records[-1]["team_id"] == team and
+                        (wrapped or SECOND_INJURY.fullmatch(line) and (same_page or continuation))):
                     raise ValueError("Unrecognized NBA injury row")
             if line and records and records[-1]["team_id"] == team:
                 records[-1]["reason"] = (records[-1]["reason"] + " " + line).strip()

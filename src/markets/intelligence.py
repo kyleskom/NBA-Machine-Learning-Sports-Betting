@@ -116,13 +116,24 @@ def _benchmark(game, closing, cutoff):
     """Both receipts and price clocks must advance after the paper decision."""
     later = closing.get(game["game_id"])
     if later and later["scheduled_tip_utc"] == game["scheduled_tip_utc"]:
-        fair = [_value(q) for q in _money(later) if _time(q) > utc(cutoff)]
-        if len(fair) >= 3:
-            return median(fair), len(fair)
+        quotes = [q for q in _money(later) if _time(q) > utc(cutoff)]
+        if len(quotes) >= 3:
+            return dict(close_probability=median(map(_value, quotes)), close_books=len(quotes),
+                        quotes=quotes)
+
+
+def close_benchmark(con, day, game_id, tip, cutoff, as_of, max_age_seconds=300):
+    """Grade a logged decision only after the fixed T-2 proxy becomes observable."""
+    reference = utc(tip) - timedelta(minutes=WINDOWS[-1])
+    if not utc(cutoff) < reference <= utc(as_of):
+        return None
+    games = {g["game_id"]: g for g in replay(con, day, reference, max_age_seconds)}
+    benchmark = _benchmark(dict(game_id=game_id, scheduled_tip_utc=stamp(tip)), games, cutoff)
+    return dict(benchmark, reference_at=stamp(reference)) if benchmark else None
 
 
 def _prices(quote, benchmark):
-    p, count = benchmark
+    p, count = benchmark["close_probability"], benchmark["close_books"]
     return [p, count, edge(p, quote["home_odds"]), edge(1 - p, quote["away_odds"])]
 
 
@@ -139,11 +150,15 @@ def clv(con, day, as_of, max_age_seconds=300):
     for game in replay(con, day, as_of, max_age_seconds):
         tip = game["scheduled_tip_utc"]
         close = utc(tip) - timedelta(minutes=WINDOWS[-1])
-        item = dict(home=game["home"], away=game["away"], scheduled_tip_utc=tip,
-                    reference_at=stamp(close), due=close <= utc(as_of), offers=[])
+        item = dict(game_id=game["game_id"], home=game["home"], away=game["away"],
+                    scheduled_tip_utc=tip, reference_at=stamp(close),
+                    due=close <= utc(as_of), offers=[], closing_quotes=[])
         games.append(item)
         if not item["due"]:
             continue
+        later = board(close).get(game["game_id"])
+        if later and later["scheduled_tip_utc"] == tip:
+            item["closing_quotes"] = list(_money(later))
         for minutes in WINDOWS[:-1]:
             cutoff = utc(tip) - timedelta(minutes=minutes)
             earlier = board(cutoff).get(game["game_id"])

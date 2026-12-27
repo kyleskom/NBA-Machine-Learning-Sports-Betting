@@ -134,20 +134,24 @@ def transition(con, game, history, now, best):
     return "fill", dict(price=price, received_at=quote["received_at"])
 
 
-def record(con, games, predictions, now, error=None):
+def record(con, games, predictions, now, error=None, *, policy=POLICY, first_only=False):
     """Serialize writers. Repeating a cutoff cannot place a second paper ticket."""
     summaries = []
     at = stamp(now)
     with con:
         con.execute("BEGIN IMMEDIATE")
         for game in games:
-            key = game["game_id"], POLICY
+            key = game["game_id"], policy
             last = con.execute("SELECT MAX(decided_at) FROM decisions WHERE game_id=? AND policy=?", key).fetchone()[0]
             if last and last >= at:
                 continue
             history = {stage: (utc(when), json.loads(detail)) for stage, when, detail in con.execute(
                 "SELECT stage, recorded_at, detail FROM ticket_events WHERE game_id=? AND policy=?", key)}
+            if first_only and last and (not history or "closed" in history):
+                continue
             best = select_price(game, predictions)
+            if first_only and not history and (not best or game["reason"]):
+                continue
             event = transition(con, game, history, now, best)
             reason = game["reason"]
             if event:

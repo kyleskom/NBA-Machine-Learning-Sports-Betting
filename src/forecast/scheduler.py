@@ -124,15 +124,20 @@ def execute(con, players, job):
 def tick(con, players, dates, started):
     """Perform at most one batch, then recalculate after any new tips or signals."""
     now = clock()
-    jobs = pending(con, schedule(con, dates, now, started), now)
+    return dispatch(con, schedule(con, dates, now, started), now, lambda job: execute(con, players, job))
+
+
+def dispatch(con, scheduled, now, action):
+    """Claim and log a scheduled batch. Other studies use distinct job kinds."""
+    jobs = pending(con, scheduled, now)
     ready = [job for job in jobs if job.due <= now]
     if not ready:
         return min(60, max(1, (jobs[0].due - now).total_seconds())) if jobs else 60
-    job = min(ready, key=lambda item: (item.kind in ("news", "finals"), item.deadline))
+    job = min(ready, key=lambda item: (item.kind.rsplit("-", 1)[-1] in ("news", "finals"), item.deadline))
     with con:
         con.execute("INSERT OR REPLACE INTO capture_jobs VALUES (?,?,?,?,NULL,NULL)", (*job.key, stamp(now)))
     try:
-        result = execute(con, players, job)
+        result = action(job)
     except Exception as error:
         traceback.print_exc()
         result = dict(outcome="error", error=type(error).__name__)
@@ -150,14 +155,23 @@ def write_report(path, data):
     temp.replace(path)
 
 
-def worker(con, players, dates, path, once=False):
+def worker_lock(con):
     import fcntl
     # The OS releases this lock even on an abrupt exit. Avoid concurrent
     # network requests when a timer overlaps a manual tick.
-    path.parent.mkdir(parents=True, exist_ok=True)
     db = Path(con.execute("PRAGMA database_list").fetchone()[2])
-    with db.with_suffix(".lock").open("a") as lock:
+    lock = db.with_suffix(".lock").open("a")
+    try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+    except OSError:
+        lock.close()
+        raise
+
+
+def worker(con, players, dates, path, once=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with worker_lock(con):
         started, cohort = pilot.load(con)
         refresh = None
         while True:

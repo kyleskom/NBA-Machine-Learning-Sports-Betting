@@ -21,10 +21,14 @@ CONFIGS = {
 }
 
 
+def baseline(x):
+    blocks = research.groups("moneyline")
+    return x[player_models.columns("moneyline")["impact"] + blocks["Availability"] + blocks["Simulation"]]
+
+
 def designs(x, units):
     """Keep the original 41 supported moneyline inputs, varying just the lineup block."""
-    blocks = research.groups("moneyline")
-    base = x[player_models.columns("moneyline")["impact"] + blocks["Availability"] + blocks["Simulation"]]
+    base = baseline(x)
     raw = x[lineups.LINEUP_DIFF]
     quality = lineup_quality.build(x)
     if not units.index.equals(base.index) or not x.lineup_covered.eq(1).all():

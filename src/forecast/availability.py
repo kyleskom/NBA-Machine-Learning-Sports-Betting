@@ -174,8 +174,10 @@ def minute_errors(actual, before, after):
 
 
 def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=True,
-                  projected=False, received_by=None, report_hour=16):
+                  projected=False, received_by=None, report_hour=16, min_lead_minutes=30):
     """Share the projection code. Live rows require both publication and actual receipt."""
+    if min_lead_minutes <= 0:
+        raise ValueError("Report decisions must precede tip")
     if observed is not None:
         evaluate = False
         if set(rows.Date) != {observed.astimezone(EASTERN).date().isoformat()}:
@@ -217,7 +219,7 @@ def build_reports(rows, schedule, players, reports, *, observed=None, evaluate=T
                 info = dict(Date=day, Home=game.Home, Away=game.Away, cutoff=timestamp(decision),
                             tip=timestamp(tip) if tip else None)
                 audit.append(info)
-                if not tip or tip < decision + timedelta(minutes=30):
+                if not tip or tip < decision + timedelta(minutes=min_lead_minutes):
                     info["status"] = "missing or early tip"
                     continue
                 if day not in snapshots:

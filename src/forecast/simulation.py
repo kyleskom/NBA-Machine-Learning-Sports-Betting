@@ -78,9 +78,9 @@ def simulate(key, matchup, home, away, draws=DRAWS):
                 sim_overtime=overtime, sim_pace=pace.mean()), total
 
 
-def build(rows, players, path=DB_PATH, draws=DRAWS):
+def build(rows, players, path=DB_PATH, draws=DRAWS, *, observed=None):
     """Only the separate over/push evaluation reads the archived total."""
-    matchups, _ = build_possessions(rows, path, matchup=True)
+    matchups, _ = build_possessions(rows, path, matchup=True, observed=observed)
     squads = {key: group for key, group in players.groupby(["Date", "team"], sort=False)}
     results = []
     for game, ratings in zip(rows.itertuples(), matchups.to_numpy(), strict=True):

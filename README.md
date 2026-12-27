@@ -188,6 +188,16 @@ python -m src.forecast.lineup_study
 python scripts/lineup_report.py --show
 ```
 
+## Late reports and prospective validation
+
+The [paired study and local trial guide](docs/closing-study/README.md) compares afternoon and evening injury reports, underdog calibration and two five-member ensembles. It includes the eight-book data audit, pregame starter checks and an optional foreground paper trial. The bundled historical prices lack verified observation times. Neither model showed consistent profitability.
+
+```bash
+python -m src.forecast.closing_study
+python -m src.forecast.prospective freeze
+python -m src.forecast.prospective status
+```
+
 ## Local player and model research
 
 The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.
