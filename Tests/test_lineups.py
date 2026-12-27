@@ -193,6 +193,21 @@ class LineupTests(unittest.TestCase):
         np.testing.assert_allclose(x[lineups.LINEUP_SUM], flipped[lineups.LINEUP_SUM])
 
     @patch.object(download.time, "sleep")
+    @patch.object(download, "get_json_with_metadata", side_effect=fetch)
+    def test_rounded_transfer_disqualifies_a_five_player_projection(self, http, sleep):
+        list(download.backfill(self.db, DAY, date(2024, 1, 4)))
+        self.db.execute("INSERT INTO player_game_finals VALUES ('nba:5',0,'verified')")
+        self.db.execute("""INSERT INTO player_game_logs
+            (GAME_DATE,GAME_ID,SEASON,TEAM_ID,HOME_AWAY,PLAYER_ID,MIN,PTS,SOURCE,FETCHED_AT)
+            VALUES('2024-01-05','nba:5','2023-24',?,'HOME','nba:20',0,0,'nba','2024-01-06')""",
+                        (team_id("MIA"),))
+        self.db.commit()
+        rows = pd.DataFrame(dict(Date=["2024-01-08"], Home="ATL", Away="BOS"))
+        self.assertEqual(lineups.build_lineups(rows, self.path).lineup_covered[0], 0.)
+        frozen = lineups.build_lineups(rows, self.path, rounded_transfers=False)
+        self.assertEqual(frozen.lineup_covered[0], 1.)
+
+    @patch.object(download.time, "sleep")
     def test_retries_rate_limited_source_and_stops_without_partial_pairs(self, sleep):
         response = Response()
         response.status_code = 429

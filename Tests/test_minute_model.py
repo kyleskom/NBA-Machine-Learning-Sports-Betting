@@ -24,6 +24,18 @@ def players():
 
 
 class MinuteModelTests(unittest.TestCase):
+    def test_announced_limits_survive_model_corrections_and_redistribution(self):
+        group = pd.DataFrame(dict(Date="2026-10-01", team=1, status_weight=[1.] * 7,
+                                  minute_cap=[0., 15.] + [48.] * 5))
+        raw = np.array([80., 60.] + [20.] * 5)
+        np.testing.assert_allclose(_project(group, raw), [0., 15.] + [45.] * 5)
+        group.loc[2, "minute_cap"] = 12.
+        with self.assertRaisesRegex(ValueError, "240"):
+            _project(group, raw)
+        group.loc[2, "minute_cap"] = np.nan
+        with self.assertRaisesRegex(ValueError, "cap"):
+            _project(group, raw)
+
     def test_explicit_out_even_when_only_five_eligible(self):
         group = pd.DataFrame(dict(Date="2026-10-01", team=1, status_weight=[1.] * 5 + [0.]))
         raw = np.array([98., 32., 6., -5., 0., 35.])

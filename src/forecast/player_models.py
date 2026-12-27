@@ -26,9 +26,10 @@ def columns(task):
             "impact": base + player + report + impact}
 
 
-def history(games, path=DB_PATH, observed=None):
+def history(games, path=DB_PATH, observed=None, *, rounded_transfers=True):
     form, _ = player_form.build_form(games, path, observed=observed)
-    rotations, _ = rotation.build_rotation(games, path, observed=observed, totals=True)
+    rotations, _ = rotation.build_rotation(games, path, observed=observed, totals=True,
+                                           rounded_transfers=rounded_transfers)
     ratings = player_impact.build_two_way(games, path, observed)
     movement = build_movement(games if observed is None else games.assign(observed=observed))
     return pd.concat([form, rotations, ratings, movement], axis=1)
@@ -115,7 +116,7 @@ def compare(rows, through, out):
     train = rows.Date <= through.isoformat()
     source = rows.loc[train, KEY + ["Home-Team-Win", "Score", "Win_Margin"]].join(x.loc[train])
     digest = sha256(source.to_csv(index=False).encode()).hexdigest()
-    manifest = dict(through=rows.Date[train].max(), data_sha256=digest, models={})
+    manifest = dict(through=rows.Date[train].max(), data_sha256=digest, models={}, rounded_transfers=True)
     results, predictions, sensitivity, stability = [], [], [], []
     years = range(FIRST_TEST, int(rows.Date.max()[:4]) + 1)
     for task in ("moneyline", "total"):

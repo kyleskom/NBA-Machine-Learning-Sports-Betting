@@ -5,7 +5,7 @@ from scipy.special import expit
 
 from . import study, tuning
 from .features import TEAM
-from .train import KEY
+from .train import KEY, clip_for_loss
 
 # Previous study winners, fixed independently of the new feature comparisons.
 SETTINGS = {"moneyline": ("ridge-2000", "xgb-4", "nn-n32x12"),
@@ -36,7 +36,7 @@ def paired(y, before, after, dates, draws=3000):
     y = np.asarray(y)
 
     def loss(p):
-        p = np.clip(p, 1e-12, 1 - 1e-12)
+        p = clip_for_loss(p)
         return -np.where(y, np.log(p), np.log1p(-p))
     before, after = np.asarray(before), np.asarray(after)
     gain = loss(before) - loss(after)

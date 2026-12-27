@@ -75,12 +75,15 @@ def inputs(games, day, path, observed, *, v2=None):
     if ready.empty:
         return pd.DataFrame(), audit
     players = dynamic_availability.build_distributions(ready, path, observed)
+    # The registered v1 trial learned its rotation and lineup inputs with
+    # only positive-minute appearances updating a player's current team.
+    rounded_transfers = v2 is not None
     x = pd.concat([
         injuries.inputs(frame.loc[ready.index], extra.loc[ready.index], totals=False),
-        player_models.history(ready, path, observed),
+        player_models.history(ready, path, observed, rounded_transfers=rounded_transfers),
         dynamic_availability.aggregate(ready, players),
         simulation.build(ready, players, path, observed=observed),
-        lineups.build_lineups(ready, path, observed=observed),
+        lineups.build_lineups(ready, path, observed=observed, rounded_transfers=rounded_transfers),
     ], axis=1)
     missing = x.index[(x.lineup_covered != 1) | (x.rot_covered != 1)]
     audit.loc[games.index.isin(missing), "status"] = "missing lineup history"

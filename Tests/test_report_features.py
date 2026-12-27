@@ -15,6 +15,7 @@ from src.Players.identity import team_id
 from src.Players.reports import import_report
 from src.Players.store import connect
 from src.forecast import availability as av
+from src.forecast import injuries
 
 
 class TestReplay(unittest.TestCase):
@@ -105,6 +106,24 @@ class TestReplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
 
+    def test_stored_injuries_require_the_same_eastern_publication_and_tip_window(self):
+        data = self.rows.assign(published="2025-11-14T16:30:00-05:00",
+                                cutoff="2025-11-14T21:45:00Z", tip="2025-11-15T00:00:00Z")
+        data[injuries.COLUMNS] = 0.
+        data.to_sql(injuries.TABLE, self.db, index=False)
+        self.assertEqual(len(injuries.attach(self.rows, self.reports)), 1)
+        for field, value in [
+                ("published", "2025-11-14T16:46:00-05:00"),  # later despite sorting earlier
+                ("published", "2025-11-14T16:29:59-05:00"),
+                ("cutoff", "2025-11-14T21:45:00"),  # missing zone
+                ("cutoff", "2025-11-14T22:00:00Z"),
+                ("tip", "2025-11-14T22:14:59Z"),
+                ("tip", "2025-11-15T06:00:00Z")]:
+            with self.subTest(field=field, value=value):
+                data.assign(**{field: value}).to_sql(injuries.TABLE, self.db, if_exists="replace", index=False)
+                with self.assertRaises(ValueError):
+                    injuries.attach(self.rows, self.reports)
+
     def test_unlisted_team_not_assumed_healthy(self):
         self.save()
         self.db.execute("UPDATE player_report_snapshots SET complete_teams='[]'")
@@ -159,7 +178,6 @@ class TestReplay(unittest.TestCase):
 
     def test_injury_forecast_applies_per_game_and_preserves_missing_total(self):
         import json
-        from src.forecast import injuries
         from src.forecast.features import SCHEMAS
         from src.forecast.train import signal
 

@@ -50,8 +50,26 @@ def historical(data_dir=ODDS.parent):
     return clean, len(merged) - len(clean)
 
 
+def clip_for_loss(p):
+    p = np.asarray(p)
+    if p.ndim != 1 or not np.isfinite(p).all() or ((p < 0) | (p > 1)).any():
+        raise ValueError("Expected finite probabilities in [0, 1]")
+    # 1 - 1e-12 rounds to 1 in float32. Widen saturated estimates while
+    # retaining the original precision of the frozen study's interior scores.
+    if ((p == 0) | (p == 1)).any():
+        p = p.astype(float)
+    return np.clip(p, 1e-12, 1 - 1e-12)
+
+
 def metrics(y, p):
-    y, p = np.asarray(y), np.clip(p, 1e-12, 1 - 1e-12)
+    if isinstance(y, pd.Series) and isinstance(p, pd.Series) and not y.index.equals(p.index):
+        raise ValueError("Misaligned probabilities and outcomes")
+    y, p = np.asarray(y), clip_for_loss(p)
+    if y.shape != p.shape or not np.isin(y, [0, 1]).all():
+        raise ValueError("Expected one binary outcome per probability")
+    if not len(y):
+        # A partial test season can contain only pushes.
+        return dict(games=0, accuracy=None, log_loss=None, brier=None)
     return dict(games=len(y), accuracy=float(np.mean((p >= .5) == y)),
                 log_loss=float(-np.mean(y * np.log(p) + (1 - y) * np.log1p(-p))),
                 brier=float(np.mean((p - y) ** 2)))

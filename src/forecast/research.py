@@ -23,10 +23,10 @@ def frozen(path=ARCHIVE):
     frame = pd.read_csv(path, float_precision="round_trip")
     rows = frame[CONTEXT]
     features = frame.drop(columns=CONTEXT)
+    injuries.validate_afternoon(rows, check_publication=False)
     fair = [market_probability(h, a) for h, a in zip(rows.ML_Home, rows.ML_Away, strict=True)]
     if (not np.allclose(fair, rows.fair) or not rows["Home-Team-Win"].isin([0, 1]).all()
             or rows.duplicated(KEY).any() or not rows.Date.is_monotonic_increasing
-            or not (pd.to_datetime(rows.cutoff, utc=True) < pd.to_datetime(rows.tip, utc=True)).all()
             or not np.isfinite(features.to_numpy(float)).all()
             or not np.allclose(logit(rows.fair), features.market)
             or not np.array_equal(rows.OU, features.line)):

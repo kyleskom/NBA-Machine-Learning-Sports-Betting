@@ -124,6 +124,21 @@ class RotationTests(unittest.TestCase):
         self.assertAlmostEqual(x.rot_overlap[1], 1 / 6)
         self.assertAlmostEqual(x.rot_top5_share[1], 0)
 
+    def test_rounded_transfer_retires_old_minutes_without_inventing_new_ones(self):
+        for i in range(5):
+            self.add(i)
+        self.add(5, away="MIA")
+        self.db.execute("INSERT INTO player_game_logs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (str(self.day + timedelta(days=5)), 5, team_id("MIA"), "2025-26",
+                         "ATL0", 0, 0, 0, 0, 0, 0, 0, "nba"))
+        self.db.commit()
+        rows = self.rows(5, 6)
+        current, _ = build_rotation(rows, self.path)
+        original, _ = build_rotation(rows, self.path, rounded_transfers=False)
+        pd.testing.assert_series_equal(current.iloc[0], original.iloc[0])
+        self.assertAlmostEqual(current.rot_overlap[1], 1 / 6)
+        self.assertAlmostEqual(original.rot_overlap[1], 0.)
+
     def test_long_gap_neutralizes_stale_rotations(self):
         for i in range(5):
             self.add(i)

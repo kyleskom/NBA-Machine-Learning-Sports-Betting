@@ -81,6 +81,7 @@ class PlayerModels(unittest.TestCase):
                                         path=dest / "models.json", bundle_path=path / "forecast.json",
                                         families=pm.FAMILIES, base=base)
                 history.assert_called_once()
+                self.assertFalse(history.call_args.kwargs["rounded_transfers"])
             for i, family in enumerate(pm.FAMILIES):
                 self.assertAlmostEqual(output[i]["over_probability"], expected[family, "total"][0], places=6)
                 self.assertAlmostEqual(output[i+2]["home_probability"], expected[family, "moneyline"][1], places=6)

@@ -68,7 +68,8 @@ def _shares(games):
 
 
 class _History:
-    def __init__(self):
+    def __init__(self, rounded_transfers):
+        self.rounded_transfers = rounded_transfers
         self.games = defaultdict(lambda: deque(maxlen=13))
         self.last_team = {}
         self.minutes = defaultdict(lambda: deque(maxlen=4))
@@ -80,10 +81,13 @@ class _History:
         day = date.fromisoformat(game_date).toordinal()
         minutes = {}
         for _, _, _, _, pid, played, pts, fga, fta, ast, turnovers, margin in players:
+            # The league rounds short appearances down to zero. A new team
+            # still supersedes the old one, without creating playing time.
+            if played > 0 or self.rounded_transfers:
+                self.last_team[pid] = tid
             if played <= 0:
                 continue
             minutes[pid] = played
-            self.last_team[pid] = tid
             self.minutes[pid].append((day, played))
             totals = (played, pts, fga + .44 * fta, ast, turnovers, margin)
             self.stats[season, pid] += totals
@@ -136,7 +140,7 @@ class _History:
         ])
 
 
-def build_rotation(rows, path=store.DB_PATH, *, observed=None, totals=False):
+def build_rotation(rows, path=store.DB_PATH, *, observed=None, totals=False, rounded_transfers=True):
     """Return home-minus-away estimates, explicit coverage flags and group names.
 
     Neutralize all comparisons when one team lacks a usable history. The two
@@ -148,7 +152,7 @@ def build_rotation(rows, path=store.DB_PATH, *, observed=None, totals=False):
         groups["Rotation totals"] = [col + "_sum" for col in COLUMNS[2:]]
     columns = [col for group in groups.values() for col in group]
     values = np.zeros((len(rows), len(columns)))
-    history = _History()
+    history = _History(rounded_transfers)
     for i, day, home, away in prior_games(rows, path, "AST, TOV, PLUS_MINUS", history.add, observed):
         h, a = history.project(home, day), history.project(away, day)
         values[i, 1] = int(h is not None) - int(a is not None)

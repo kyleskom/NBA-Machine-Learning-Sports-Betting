@@ -18,15 +18,18 @@ ROUNDS = 80
 def _project(held, predictions):
     """Redistribute the whole team budget among eligible, already known players."""
     available = held.status_weight.to_numpy(float) > 0.
+    caps = held.minute_cap.to_numpy(float) if "minute_cap" in held else np.full(len(held), 48.)
+    if not np.isfinite(caps).all() or ((caps < 0) | (caps > 48)).any():
+        raise ValueError("Invalid pregame minute cap")
     # Small positive floor allows a depth player to absorb leftover minutes
     # when every other candidate has reached the individual limit.
     weights = np.where(available, np.maximum(predictions, .01), 0.)
     minutes = np.zeros(len(held))
     for key, pos in held.groupby(["Date", "team"], sort=False).indices.items():
-        projected = allocate(weights[pos], 48. * available[pos])
+        projected = allocate(weights[pos], caps[pos] * available[pos])
         if projected is None or not np.isfinite(projected).all():
             raise ValueError(f"Cannot allocate 240 minutes for {key}")
-        minutes[pos] = np.clip(projected, 0., 48.)
+        minutes[pos] = np.clip(projected, 0., caps[pos])
     return minutes
 
 

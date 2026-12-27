@@ -7,7 +7,7 @@ import sqlite3
 import pandas as pd
 
 from src.Players.archive import schedule
-from src.Players.store import DB_PATH, connect
+from src.Players.store import DB_PATH, connect, timestamp
 from . import EASTERN, INJURY_BUNDLE, availability
 from .features import REPORT, REPORT_TOTAL, build
 from .model import predict
@@ -36,11 +36,24 @@ def create_dataset(path=DB_PATH):
     print(f"Wrote {len(table)} covered games to {TABLE} in {path}")
 
 
+def validate_afternoon(frame, *, check_publication=True):
+    """Check the original historical report window in absolute time on reload."""
+    cutoff = pd.to_datetime(frame.cutoff.map(timestamp), utc=True)
+    tip = pd.to_datetime(frame.tip.map(timestamp), utc=True)
+    expected = pd.to_datetime(frame.Date.map(availability.cutoff), utc=True)
+    valid = (cutoff.eq(expected) & tip.ge(cutoff + pd.Timedelta(minutes=30))
+             & tip.dt.tz_convert(EASTERN).dt.strftime("%Y-%m-%d").eq(frame.Date))
+    if check_publication:
+        published = pd.to_datetime(frame.published.map(timestamp), utc=True)
+        valid &= published.between(cutoff - pd.Timedelta(minutes=15), cutoff)
+    if not valid.all():
+        raise ValueError("Invalid pregame injury cutoff")
+
+
 def attach(rows, path=DB_PATH):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         frame = pd.read_sql_query(f"SELECT * FROM {TABLE}", db)
-    if not ((frame.published <= frame.cutoff) & (frame.cutoff < frame.tip)).all():
-        raise ValueError("Invalid pregame injury cutoff")
+    validate_afternoon(frame)
     return rows.merge(frame[KEY + COLUMNS + ["cutoff", "tip"]], on=KEY, validate="one_to_one", how="inner")
 
 
@@ -87,7 +100,8 @@ def apply(rows, frame, day, *, path=DB_PATH, bundle_path=INJURY_BUNDLE, families
         priced = [i for i in covered if rows[i]["total"] is not None]
         features = inputs(frame.loc[covered], extra.loc[covered], totals=None, base=base)
         if families:
-            features = features.join(player_models.history(games.loc[covered], path, observed))
+            features = features.join(player_models.history(
+                games.loc[covered], path, observed, rounded_transfers=bundle.get("rounded_transfers", False)))
         for family in families or ("ridge",):
             def score(x, task):
                 if families:

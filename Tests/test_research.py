@@ -8,7 +8,7 @@ import pandas as pd
 
 from scripts.model_heatmap import diagnostics, render
 from scripts.price_audit import compare
-from src.forecast import study, tuning
+from src.forecast import accuracy, study, train, tuning
 from src.Players.identity import team_id
 
 
@@ -48,6 +48,39 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(ledger.pick.iloc[0], "under")
         self.assertAlmostEqual(ledger.stressed.iloc[0], .9)
         self.assertEqual(y[1], 1)
+
+    def test_missing_scores_and_lines_never_become_winning_unders(self):
+        rows = pd.DataFrame(dict(Score=[np.nan, 213, 0, 211, 212, 209],
+                                 OU=[210, np.nan, 210, np.inf, 210.25, 210],
+                                 OverOdds=-110, UnderOdds=-110), index=range(10, 16))
+        labels, _, eligible = tuning.inputs(rows, None, "total")
+        self.assertEqual(eligible[eligible].index.tolist(), [15])
+        self.assertTrue(labels[~eligible].isna().all())
+        ledger = tuning.tickets(rows, pd.Series(.1, index=rows.index), "total")
+        self.assertEqual(ledger.index.tolist(), [15])
+        self.assertEqual(ledger.pick.iloc[0], "under")
+
+    def test_fold_rejects_misaligned_features_and_labels(self):
+        rows = pd.DataFrame({"Date": ["2024-11-01", "2024-11-02", "2025-12-01"],
+                             "Home-Team-Win": [1, 0, 0], "fair": .5})
+        features = pd.DataFrame({"market": [0., 0., 0.]})
+        y, offset, eligible = tuning.inputs(rows, features, "moneyline")
+        for x, labels in [(features.iloc[::-1], y), (features, y.iloc[::-1])]:
+            with self.assertRaisesRegex(ValueError, "Misaligned"):
+                tuning.predict_fold(rows, x, labels, offset, eligible, 2025, {}, None)
+
+    def test_saturated_single_precision_probabilities_and_empty_totals(self):
+        p = np.array([1, 0], dtype=np.float32)
+        with np.errstate(divide="raise", invalid="raise"):
+            self.assertAlmostEqual(train.metrics([1, 0], p)["log_loss"], 0.)
+            self.assertTrue(np.isfinite(train.metrics([0, 1], p)["log_loss"]))
+            delta = accuracy.paired([1, 0], [.5, .5], p, ["day"] * 2, draws=0)
+            self.assertAlmostEqual(delta["gain"], np.log(2))
+        self.assertIsNone(train.metrics([], [])["log_loss"])
+        with self.assertRaises(ValueError):
+            train.metrics([0, 1], [np.nan, 1])
+        with self.assertRaises(ValueError):
+            train.metrics([1], [.4, .5])
 
     def test_family_selection(self):
         table = pd.DataFrame({"key": ["a", "b", "c", "d"], "bets": [1, 200, 200, 200],

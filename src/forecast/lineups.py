@@ -289,7 +289,7 @@ def _project(team, day, rotations, last, units, ratings):
     return np.array([offense, defense, 100 * margin / (200 + support), support / volume, bench])
 
 
-def build_lineups(rows, path=DB_PATH, *, observed=None):
+def build_lineups(rows, path=DB_PATH, *, observed=None, rounded_transfers=True):
     """Estimate pregame two-way impact and lineup continuity using earlier dates only."""
     out = pd.DataFrame(0., columns=COLUMNS, index=rows.index)
     if rows.empty or path is None or not Path(path).is_file():
@@ -305,10 +305,15 @@ def build_lineups(rows, path=DB_PATH, *, observed=None):
 
     def update(key, records):
         date_key, _, team, season = key
-        minutes = {r[4]: r[5] for r in records if r[5] > 0}
+        minutes = {}
+        for row in records:
+            pid, played = row[4:6]
+            if played > 0 or rounded_transfers:
+                last[pid] = team
+            if played > 0:
+                minutes[pid] = played
         if minutes:
             rotations[team].append((date.fromisoformat(date_key).toordinal(), season, minutes))
-            last.update(dict.fromkeys(minutes, team))
 
     weekly = _weekly(games, mondays)
     units = defaultdict(deque)

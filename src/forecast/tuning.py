@@ -8,7 +8,7 @@ from scipy.special import expit
 
 from . import study
 from .train import metrics, split
-from .features import market_probability
+from .features import market_probability, valid_total
 from .model import fit_ridge, predict_ridge
 
 # Price cap and threshold frozen before the later comparison. No tuning against
@@ -34,15 +34,29 @@ def variants():
         yield "ridge", f"ridge-{value}", {"penalty": value}, ridge
 
 
+def _settled_totals(rows):
+    # Missing scores and missing lines compare unequal in pandas. Neither
+    # constitutes a settled under or an eligible training example.
+    scores = pd.to_numeric(rows.Score, errors="coerce")
+    lines = pd.to_numeric(rows.OU, errors="coerce")
+    eligible = (scores.between(120, 400) & scores.mod(1).eq(0)
+                & lines.map(valid_total) & scores.ne(lines)).fillna(False)
+    return scores.gt(lines).where(eligible).astype(float), eligible
+
+
 def inputs(rows, x, task):
     if task == "moneyline":
         return rows["Home-Team-Win"].astype(float), x.market, rows.fair.notna()
     if task != "total":
         raise ValueError("Unknown market")
-    return (rows.Score > rows.OU).astype(float), pd.Series(0., index=rows.index), rows.Score != rows.OU
+    labels, eligible = _settled_totals(rows)
+    return labels, pd.Series(0., index=rows.index), eligible
 
 
 def predict_fold(rows, features, labels, offsets, eligible, year, params, estimator, save=None):
+    if not rows.index.is_unique or any(not rows.index.equals(v.index)
+                                      for v in (features, labels, offsets, eligible)):
+        raise ValueError("Misaligned or duplicate fold inputs")
     past, future = split(rows, year)
     past &= eligible
     future &= eligible
@@ -60,14 +74,17 @@ def predict_fold(rows, features, labels, offsets, eligible, year, params, estima
 def tickets(rows, p, task, cap=CAP):
     if task == "moneyline":
         return study.policy(rows, p, EDGE, cap)
+    if task != "total":
+        raise ValueError("Unknown market")
     # Model output is conditional on a non-push. Only score binary decisions on
     # settled non-push rows with both real, internally consistent payout prices.
     valid = np.array([np.isfinite(market_probability(a, b)) for a, b in
                       zip(rows.OverOdds, rows.UnderOdds, strict=True)], dtype=bool)
-    valid &= (rows.Score != rows.OU).to_numpy()
+    over, settled = _settled_totals(rows)
+    valid &= settled.to_numpy(dtype=bool)
     marked = rows.loc[valid].copy()
     marked["ML_Home"], marked["ML_Away"] = marked.OverOdds, marked.UnderOdds
-    marked["Home-Team-Win"] = (marked.Score > marked.OU).astype(int)
+    marked["Home-Team-Win"] = over.loc[valid].astype(int)
     if marked.empty:
         return pd.DataFrame()
     ledger = study.policy(marked, p.loc[marked.index], EDGE, cap)
