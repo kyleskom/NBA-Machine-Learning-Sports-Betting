@@ -3,12 +3,26 @@ import argparse
 from datetime import datetime
 import json
 import sqlite3
+import sys
 
 from colorama import Fore, Style, just_fix_windows_console
 
-from src.forecast import EASTERN
-from src.forecast import live, paper
+from src.forecast import BOOKS, EASTERN, SOURCES, live, paper
 from src.Utils.Expected_Value import expected_value
+
+
+def matchup(row):
+    return datetime.fromisoformat(row["tip"]), row["away"], row["home"]
+
+
+def compare_books(*, injuries, families):
+    forecasts = live.predict_all(list(BOOKS), injuries=injuries, families=families)
+    rows = [row for book in BOOKS for row in forecasts.get(book, [])]
+    missing = [name for book, name in BOOKS.items() if book not in forecasts or (rows and not forecasts[book])]
+    if missing:
+        print("No usable prices from " + ", ".join(missing) + ".", file=sys.stderr)
+    # Stable sorting keeps the requested book and model order within each game.
+    return sorted(rows, key=matchup)
 
 
 def legacy(args):
@@ -40,7 +54,10 @@ def main(args):
         legacy(args)
         return
     families = [name for name, enabled in (("xgb", args.xgb), ("neural", args.nn)) if enabled or args.A]
-    rows = live.predict_today(args.odds, injuries=args.injuries, families=families, recording=args.record)
+    if args.odds == "all":
+        rows = compare_books(injuries=args.injuries, families=families)
+    else:
+        rows = live.predict_today(args.odds, injuries=args.injuries, families=families, recording=args.record)
     if args.record:
         print(f"New paper observations: {paper.record(rows)}")
     if args.json:
@@ -49,10 +66,24 @@ def main(args):
     just_fix_windows_console()
     if not rows:
         print("No upcoming games.")
+    previous = None
     for row in rows:
         p = row["home_probability"]
-        source = "DraftKings via ESPN" if row["source"] == "espn" else args.odds
-        print(f"{row['away']} @ {row['home']}  |  {source}  |  {row['model']}")
+        source = row["source"]
+        if args.odds == "all":
+            game = matchup(row)
+            if game != previous:
+                if previous is not None:
+                    print()
+                tip, away, home = game
+                print(f"{away} @ {home}  |  {tip.astimezone(EASTERN):%I:%M %p %Z}")
+                previous = game
+            print(f"{BOOKS[row['book']]} via {SOURCES.get(source, source)}  |  {row['model']}")
+        else:
+            label = args.odds
+            if source in SOURCES:
+                label = f"{BOOKS.get(args.odds, args.odds)} via {SOURCES[source]}"
+            print(f"{row['away']} @ {row['home']}  |  {label}  |  {row['model']}")
         if args.injuries:
             if row["injury_status"] == "applied":
                 print(f"  NBA report {row['injury_published']} · {row['injury_players_matched']} rotation players matched")
@@ -74,9 +105,10 @@ def main(args):
         print(f"  Real money: PASS  |  Paper simulation: {row['paper_side']}")
 
 
-if __name__ == "__main__":
+def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("-odds", "--odds", default="manual", type=str.lower, help="Sportsbook key or manual")
+    parser.add_argument("-odds", "--odds", default="manual", type=str.lower,
+                        help="Sportsbook key, manual, or all to compare DraftKings, FanDuel and BetMGM")
     parser.add_argument("--injuries", action="store_true", help="Use the experimental NBA report model when covered")
     parser.add_argument("-xgb", action="store_true", help="XGBoost, optionally with --injuries")
     parser.add_argument("-nn", action="store_true", help="Neural network, optionally with --injuries")
@@ -86,7 +118,10 @@ if __name__ == "__main__":
     mode.add_argument("--record", action="store_true", help="Record prospective paper forecasts")
     mode.add_argument("--settle", action="store_true", help="Reconcile paper ledger with local finals")
     mode.add_argument("--json", action="store_true", help="Print structured forecasts")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.odds == "all" and (args.record or args.settle or
+                               (not args.injuries and (args.xgb or args.nn or args.A))):
+        parser.error("--odds all supports on-demand forecasts only. Omit ledger and legacy options.")
     if args.injuries and args.settle:
         parser.error("--injuries applies to pregame forecasts only")
     if not args.injuries and (args.xgb or args.nn or args.A):
@@ -98,3 +133,7 @@ if __name__ == "__main__":
         main(args)
     except (ValueError, RuntimeError, OSError, sqlite3.Error, EOFError) as exc:
         parser.exit(1, f"Forecast unavailable: {exc}\n")
+
+
+if __name__ == "__main__":
+    cli()

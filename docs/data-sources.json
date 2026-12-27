@@ -100,6 +100,16 @@
       "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
       "notes": "Free access requires monthly deeplink traffic targets. A private simulation cannot assume eligibility."
     },
+    "covers_board": {
+      "name": "Covers NBA board with FanDuel and BetMGM pregame prices",
+      "access": "unverified",
+      "evidence": [
+        "https://www.covers.com/sport/basketball/nba/odds",
+        "src/DataProviders/CoversOddsProvider.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "On-demand comparison only. The board publication time applies to the display. Book update times, availability in New York and rights to reuse the feed are unverified."
+    },
     "espn_scoreboard": {
       "name": "ESPN NBA scoreboard with DraftKings pregame prices",
       "access": "unverified",

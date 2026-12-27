@@ -17,16 +17,17 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-forecast.txt
 python main.py -odds=draftkings
-python main.py -odds=draftkings --json
+python main.py -odds=all             # compare DraftKings, FanDuel and BetMGM
+python main.py -odds=all --json
 python main.py                       # manually enter prices for upcoming games
 python -m flask --app Flask.app run
 ```
 
 The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. The default models use team and market inputs. The [optional injury forecast](#optional-injury-forecast) also uses official NBA reports.
 
-For on-demand DraftKings forecasts, the CLI and Flask board read the [ESPN NBA scoreboard](https://www.espn.com/nba/scoreboard). No key is required. Each game needs both current DraftKings moneylines, a scheduled pregame status and an exact match to the season CSV for teams and tipoff. The game day uses Eastern time, even when tipoff is the next UTC day. Opening prices never fill a missing side. JSON includes the source, event ID and receipt time. ESPN does not verify the book's update time or availability in New York.
+Choose `-odds=draftkings`, `-odds=fanduel`, `-odds=betmgm` or `-odds=all`. The CLI and Flask board read DraftKings from the [ESPN NBA scoreboard](https://www.espn.com/nba/scoreboard) and FanDuel and BetMGM from one [Covers NBA board](https://www.covers.com/sport/basketball/nba/odds) per refresh. No key is required. Each forecast uses one book's two current moneylines and its own optional total and spread. The model starts from that book's implied probabilities, so estimates can differ for the same game. JSON returns a flat list with book, source, source-specific event ID and receipt time. Match across sources by teams and tipoff.
 
-Other books still use SBR. If the ESPN request fails, DraftKings can also use SBR. An unavailable or suspended line on a retrieved ESPN board stays unavailable. The CLI never substitutes a different book or prompts for input on an automatic refresh. Manual entry uses the UTC schedule CSV. Check for postponements and changed start times first.
+Both displays can lag. Covers supplies the board's update minute as `provider_time`. ESPN supplies no comparable timestamp. Neither verifies a sportsbook's last price change or availability in New York. The game day uses Eastern time. Each automatic quote must precede tipoff and match the teams and start time in the available schedule. Opening prices never fill a missing side. If an entire request fails, the program can try SBR for the same book. An unavailable or suspended line on a retrieved board stays unavailable. Other books still use SBR. Manual entry uses the UTC schedule CSV. Check for postponements and changed start times first.
 
 The default forecast checks price freshness again after inference. A provider timestamp must be no later than receipt and at most five minutes old. Without that timestamp the upstream age is unknown. A local observation expires after two minutes. For manual entry, that clock starts separately for each game when you enter its first moneyline. Prompts and retry messages go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
 
@@ -49,7 +50,7 @@ We choose the model and penalty using pooled log loss on expanding validation se
 
 ## Capture and settle paper observations
 
-Automatic `--record` still uses SBR. The on-demand ESPN display is separate from the paper ledger, historical collection, training and the private NY board.
+Automatic `--record` still uses SBR and requires a single book. The on-demand ESPN and Covers displays are separate from the paper ledger, historical collection, training and the private NY board.
 
 ```bash
 python main.py -odds=fanduel --record

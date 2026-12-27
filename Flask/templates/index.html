@@ -102,7 +102,7 @@
                                     <div class="player-meta">Totals unavailable</div>
                                 {% endif %}
                                 {% if game.source %}
-                                    <small class="player-meta">Via {{ 'ESPN' if game.source == 'espn' else game.source }}</small>
+                                    <small class="player-meta">Via {{ sources.get(game.source, game.source) }}</small>
                                 {% endif %}
                                 <small class="player-meta">Model &middot; {{ game.model }}</small>
                             {% else %}

@@ -23,8 +23,8 @@ def record(rows, path=LEDGER):
         initialize(con)
         now = datetime.now(timezone.utc)
         for row in rows:
-            if row.get("source") == "espn":
-                raise ValueError("ESPN prices are for on-demand forecasts only")
+            if row.get("source") in {"espn", "covers"}:
+                raise ValueError("Public display prices are for on-demand forecasts only")
             tip = utc(row["tip"])
             if now >= tip or not fresh_price(row, now):
                 raise ValueError("Cannot record a stale or started event")

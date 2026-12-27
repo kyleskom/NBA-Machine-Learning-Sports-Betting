@@ -20,6 +20,9 @@ class TestSharedForecast(unittest.TestCase):
         # network response and clock are synthetic.
         with patch.object(live, "datetime", wraps=datetime) as clock, \
                 patch.object(live.EspnOddsProvider, "scoreboard", return_value=[dict(game, source="espn")]), \
+                patch.object(live.CoversOddsProvider, "scoreboard", return_value=[dict(
+                    game, source="covers", home_ml={"fanduel": -130, "betmgm": -135},
+                    away_ml={"fanduel": 115, "betmgm": 120})]), \
                 patch.object(live, "scoreboard", return_value=[]), \
                 patch.object(live.stats, "fetch_data", side_effect=AssertionError("Unexpected network call")):
             clock.now.return_value = now
@@ -30,6 +33,8 @@ class TestSharedForecast(unittest.TestCase):
         self.assertIn(f"{forecast['over_probability']:.1%}", response.text)
         self.assertIn(forecast["model"], response.text)
         self.assertIn("Via ESPN", response.text)
+        self.assertEqual(response.text.count("Via Covers"), 2)
+        self.assertNotIn("Unavailable books", response.text)
         self.assertIn("PASS", response.text)
 
 

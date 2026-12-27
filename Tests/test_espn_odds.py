@@ -35,6 +35,8 @@ class EspnOddsTests(unittest.TestCase):
         self.response.status_code = 200
         self.response.json.return_value = {"events": [self.event]}
         self.sbr = self.enterContext(patch.object(live, "scoreboard", return_value=[]))
+        self.covers = self.enterContext(patch.object(live.CoversOddsProvider, "scoreboard",
+                                                   side_effect=RuntimeError("No Covers")))
         self.enterContext(patch.object(live, "schedule", return_value=self.schedule))
         self.clock = self.enterContext(patch.object(live, "datetime", wraps=datetime))
         self.clock.now.return_value = self.now
@@ -115,6 +117,23 @@ class EspnOddsTests(unittest.TestCase):
     def test_read_only_prices_cannot_enter_paper_ledger_via_python(self):
         with self.assertRaisesRegex(ValueError, "on-demand"):
             paper.record(self.board()["draftkings"], path=":memory:")
+
+    def test_covers_prices_share_one_request_and_stay_out_of_ledger(self):
+        self.covers.side_effect = None
+        self.covers.return_value = [dict(home_team="LA Clippers", away_team="Philadelphia 76ers",
+                                        date=self.tip.isoformat(), status="scheduled", source="covers",
+                                        home_ml={"fanduel": 130, "betmgm": 135},
+                                        away_ml={"fanduel": -150, "betmgm": -155})]
+        result = self.board("draftkings", "fanduel", "betmgm")
+        self.covers.assert_called_once_with(self.day, self.schedule)
+        self.sbr.assert_not_called()
+        self.assertEqual([result[b][0]["home_odds"] for b in ("draftkings", "fanduel", "betmgm")],
+                         [140, 130, 135])
+        with self.assertRaisesRegex(ValueError, "on-demand"):
+            paper.record(result["betmgm"], path=":memory:")
+        with self.assertRaises(RuntimeError):
+            self.board("fanduel", recording=True)
+        self.covers.assert_called_once()
 
     def test_secondary_feed_cannot_override_suspension_or_conflict_with_fixture(self):
         game = dict(home_team="LA Clippers", away_team="Philadelphia 76ers",

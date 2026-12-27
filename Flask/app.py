@@ -16,10 +16,10 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.Utils.Expected_Value import expected_value
+from src.forecast import BOOKS, SOURCES
 
 app = Flask(__name__)
 EASTERN = ZoneInfo("America/New_York")
-BOOKS = {"draftkings": "DraftKings", "fanduel": "FanDuel", "betmgm": "BetMGM"}
 RAPIDAPI_HOST = "tank01-fantasy-stats.p.rapidapi.com"
 
 
@@ -70,7 +70,7 @@ def index():
             games.setdefault(matchup, {})[book] = dict(game, lines=list(book_lines(game)))
 
     html = render_template(
-        "index.html", games=games, books=BOOKS, failures=failures,
+        "index.html", games=games, books=BOOKS, failures=failures, sources=SOURCES,
         checked=datetime.now(EASTERN).strftime("%Y-%m-%d %H:%M %Z"),
         rosters_enabled=bool(os.environ.get("RAPIDAPI_KEY")),
     )

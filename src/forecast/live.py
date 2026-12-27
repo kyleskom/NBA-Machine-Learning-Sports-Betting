@@ -7,7 +7,7 @@ import sys
 
 import pandas as pd
 
-from src.DataProviders import EspnOddsProvider
+from src.DataProviders import CoversOddsProvider, EspnOddsProvider
 from src.DataProviders.SbrOddsProvider import scoreboard
 from src.Utils.Data_Validation import canonical_team, select_odds_table, quote_identifier, valid_result
 from src.Utils.Dictionaries import team_index_current
@@ -55,29 +55,30 @@ def _received(day):
 
 
 def _automatic_board(books, day, scheduled, recording):
-    # ESPN identifies the book explicitly. Keep one whole source per book,
-    # with a separate receipt clock for each board. No cross-feed line pairing.
+    # One whole source per book, with a separate receipt clock for each board.
     result = {}
     errors = []
     remaining = books
-    dk = [book for book in books if book.strip().lower() == EspnOddsProvider.BOOK]
-    if dk and not recording:
+    providers = (("ESPN", EspnOddsProvider, (EspnOddsProvider.BOOK,)),
+                 ("Covers", CoversOddsProvider, CoversOddsProvider.BOOKS))
+    for name, provider, supported in providers:
+        requested = [book for book in remaining if book.strip().lower() in supported]
+        if recording or not requested:
+            continue
         try:
-            games = EspnOddsProvider.scoreboard(day, scheduled)
-            # Fall back on a transport failure, never to override a rejected
-            # or suspended market on a successfully retrieved board.
-            remaining = [book for book in books if book not in dk]
-            result.update(quotes(games, dk, _received(day), scheduled))
+            games = provider.scoreboard(day, scheduled)
+            # Fall back on a failed request, never to override missing or
+            # suspended prices on a successfully retrieved board.
+            remaining = [book for book in remaining if book not in requested]
+            result.update(quotes(games, requested, _received(day), scheduled))
         except (ValueError, RuntimeError, OSError) as exc:
-            errors.append(f"ESPN: {exc}")
+            errors.append(f"{name}: {exc}")
     if remaining:
         try:
             result.update(quotes(scoreboard(day), remaining, _received(day), scheduled))
         except (ValueError, RuntimeError, OSError) as exc:
             errors.append(f"SBR: {exc}")
     if not result:
-        if not dk and not recording:
-            errors.append("For DraftKings prices via ESPN, use -odds=draftkings.")
         raise RuntimeError(" ".join(errors) or "No usable pregame prices.")
     return result
 
@@ -245,10 +246,13 @@ def predict_all(books, *, injuries=False, families=(), recording=False):
     output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()),
                       injuries=injuries, families=families)
     ready = _received(now.astimezone(EASTERN).date())
-    if any(not fresh_price(row, ready) for row in output):
+    # Separate boards can expire at different times during inference. Keep
+    # a fresh book available and flag an expired one as missing on the board.
+    current = [row for row in output if fresh_price(row, ready)]
+    if not current:
         raise RuntimeError("Refresh took too long. Retry for current prices.")
-    return {book: [row for row in output if row["book"] == book and datetime.fromisoformat(row["tip"]) > ready]
-            for book in result}
+    return {book: [row for row in current if row["book"] == book and datetime.fromisoformat(row["tip"]) > ready]
+            for book in result if not result[book] or any(row["book"] == book for row in current)}
 
 
 def predict_today(sportsbook, *, injuries=False, families=(), recording=False):

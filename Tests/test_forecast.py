@@ -96,6 +96,15 @@ class TestForecast(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 live.predict_today("book")
 
+    def test_only_expired_book_drops_out_during_inference(self):
+        stale, = self.quotes(provider_time={"book": (self.now - timedelta(seconds=299)).isoformat()})
+        current = dict(stale, book="other", provider_time=None)
+        with patch.object(live, "datetime", wraps=datetime) as clock, \
+                patch.object(live, "board", return_value={"book": [stale], "other": [current]}), \
+                patch.object(live, "forecast", return_value=[stale, current]):
+            clock.now.side_effect = [self.now, self.now + timedelta(seconds=2)]
+            self.assertEqual(live.predict_all(["book", "other"]), {"other": [current]})
+
     def test_manual_prompts_leave_stdout_for_json(self):
         stdout, stderr = StringIO(), StringIO()
         schedule = [(self.game["home_team"], self.game["away_team"], self.now + timedelta(hours=2))]
