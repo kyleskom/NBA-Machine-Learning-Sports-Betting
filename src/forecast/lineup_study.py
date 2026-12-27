@@ -71,7 +71,7 @@ def residualize(train, test):
                  for z, design in ((train, a), (test, b)))
 
 
-def fit_members(rows, frame, family, key, group, folds):
+def fit_members(rows, frame, family, key, group, folds, *, count=ensemble.MEMBERS):
     engine = margins.ENGINES[family][0]
     y, _, eligible = tuning.inputs(rows, frame, "moneyline")
 
@@ -82,15 +82,21 @@ def fit_members(rows, frame, family, key, group, folds):
         return np.clip(p, 1e-6, 1 - 1e-6)
 
     return ensemble.member_predictions(rows, frame, (y, rows.fair, eligible), folds,
-                                       CONFIGS[family][key], fit, optional=(), validation_year=min(folds) - 1)
+                                       CONFIGS[family][key], fit, optional=(), validation_year=min(folds) - 1,
+                                       count=count)
 
 
-def calibrated(rows, members, folds, damped):
+def uncalibrated(rows, members, damped):
     p = members.mean(axis=1)
     if damped:
         fair = rows.fair.loc[p.index]
         # Same local slope at even odds, smaller corrections in the tails.
         p = expit(logit(fair) + 4 * (p - fair))
+    return p
+
+
+def calibrated(rows, members, folds, damped):
+    p = uncalibrated(rows, members, damped)
     y = rows["Home-Team-Win"]
     if folds == DEV:
         # Match research.earlier_seasons, with one preceding calibration year per refit.

@@ -198,6 +198,14 @@ python -m src.forecast.prospective freeze
 python -m src.forecast.prospective status
 ```
 
+### Why did late injuries hurt the neural network?
+
+The [late injury analysis](docs/news-study/README.md) separates the effects of retraining, calibration and new reports. It compares 80 feature and hyperparameter combinations, then repeats the selected models with different random seeds. The interactive chart shows returns by season and how sensitive they are to the largest payout. View the bundled results without training.
+
+```bash
+python scripts/news_report.py --bundled --show
+```
+
 ## Local player and model research
 
 The [player accuracy study](docs/PLAYER_ACCURACY.md) adds opponent-adjusted possession ratings, player impact and form, historical afternoon injury reports, projected replacement minutes and an XGBoost minutes model. Its paired evaluation and heat maps compare each change with a fixed baseline on the same games.

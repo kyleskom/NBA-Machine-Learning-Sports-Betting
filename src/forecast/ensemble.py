@@ -62,12 +62,12 @@ def supported(matrix, past, optional=MOVEMENT):
 
 
 def member_predictions(rows, matrix, targets, folds, params, estimator, *, optional=MOVEMENT,
-                       validation_year=FIRST_TEST - 1):
+                       validation_year=FIRST_TEST - 1, count=MEMBERS):
     """One validation block for calibration followed by the actual test blocks."""
     schemas = {year: supported(matrix, split(rows, year)[0] & targets[2], optional)
                for year in [validation_year, *folds]}
     members = {}
-    for seed in range(params["seed"], params["seed"] + MEMBERS):
+    for seed in range(params["seed"], params["seed"] + count):
         members[seed] = pd.concat([
             tuning.predict_fold(rows, matrix[names], *targets, year, dict(params, seed=seed), estimator)
             for year, names in schemas.items()])

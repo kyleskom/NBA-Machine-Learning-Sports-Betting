@@ -1,0 +1,10 @@
+Date,Home,Away,ML_Home,ML_Away,masked_pick,changes_pick,masked_units,changes_units,max_abs_z,direct_shift
+2025-11-28,New York Knicks,Milwaukee Bucks,-280.0,230,pass,away,0.0,-1.0,0.37237515517852465,-0.000726647727201768
+2026-02-05,Toronto Raptors,Chicago Bulls,-300.0,245,pass,away,0.0,-1.0,2.1910520020037296,-0.007483827376148167
+2026-02-11,Cleveland Cavaliers,Washington Wizards,-1351.0,810,away,pass,-1.0,0.0,1.2725040956316909,0.00697626760729142
+2026-03-05,Houston Rockets,Golden State Warriors,-420.0,330,away,pass,3.3,0.0,4.922426493593822,0.005250225481965964
+2026-03-12,Atlanta Hawks,Brooklyn Nets,-1205.0,750,pass,away,0.0,-1.0,2.5098856163269794,-0.005154733242338061
+2026-03-26,Detroit Pistons,New Orleans Pelicans,-200.0,168,away,pass,-1.0,0.0,4.47526107773419,0.0027665901195429443
+2026-03-27,Golden State Warriors,Washington Wizards,-719.0,520,pass,away,0.0,-1.0,2.066743507497621,-0.008794288582803289
+2026-04-01,Washington Wizards,Philadelphia 76ers,730.0,-1149,home,pass,-1.0,0.0,1.2070300747244154,-0.004994397866530026
+2026-04-07,Golden State Warriors,Sacramento Kings,-1000.0,660,pass,away,0.0,-1.0,1.2753110771654892,-0.0037531467324792844
