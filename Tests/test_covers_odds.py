@@ -74,7 +74,8 @@ class CoversOddsTests(unittest.TestCase):
         response.headers = {"Date": format_datetime(datetime.now(timezone.utc), usegmt=True)}
         response.iter_content.return_value = [HEADER.encode(), table(FD).encode()]
         self.assertEqual(len(covers.scoreboard(DAY, SCHEDULE)), 1)
-        get.assert_called_once_with(covers.URL, timeout=(3, 9), allow_redirects=False, stream=True)
+        get.assert_called_once_with(covers.URL, headers={"Cache-Control": "no-cache"}, timeout=(3, 9),
+                                    allow_redirects=False, stream=True)
         for changes in ({"Age": "301"}, {"Age": "-1"}, {"Date": "missing"}):
             with patch.dict(response.headers, changes), self.assertRaises(RuntimeError):
                 covers.scoreboard(DAY, SCHEDULE)

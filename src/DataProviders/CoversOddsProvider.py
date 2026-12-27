@@ -164,7 +164,10 @@ def parse(html, day, scheduled):
 
 def scoreboard(day, scheduled):
     try:
-        with requests.get(URL, timeout=(3, 9), allow_redirects=False, stream=True) as response:
+        # An intermediary may serve an older board with a current HTTP Date.
+        # Ask it to revalidate and independently check the page's update time.
+        with requests.get(URL, headers={"Cache-Control": "no-cache"}, timeout=(3, 9),
+                          allow_redirects=False, stream=True) as response:
             if response.status_code != 200:
                 raise RuntimeError(f"Covers board HTTP {response.status_code}")
             age = int(response.headers.get("Age", 0))
