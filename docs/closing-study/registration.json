@@ -1,0 +1,77 @@
+{
+  "real_money": "PASS",
+  "trial": "8bfc38fb8e31c0eccd93f915f575ab6005adcffd9e9c809bba2d5345286b2dba",
+  "trained_through": "2026-12-25",
+  "started": "2026-12-27T01:00:20.811534+00:00",
+  "slates": {
+    "2026-12-27": 12,
+    "2026-12-28": 4,
+    "2026-12-29": 9,
+    "2026-12-30": 6,
+    "2026-12-31": 9,
+    "2027-01-01": 6,
+    "2027-01-02": 10,
+    "2027-01-03": 8,
+    "2027-01-04": 6,
+    "2027-01-05": 9,
+    "2027-01-06": 5,
+    "2027-01-07": 12,
+    "2027-01-08": 8,
+    "2027-01-09": 6
+  },
+  "due": 0,
+  "arms": {
+    "xgb-platt": {
+      "forecasts": 0,
+      "finals": 0,
+      "signals": 0,
+      "fills": 0,
+      "settled": 0,
+      "units": 0,
+      "roi": null,
+      "closing_pairs": 0,
+      "mean_clv": null,
+      "model": null,
+      "market": null
+    },
+    "xgb-anchored": {
+      "forecasts": 0,
+      "finals": 0,
+      "signals": 0,
+      "fills": 0,
+      "settled": 0,
+      "units": 0,
+      "roi": null,
+      "closing_pairs": 0,
+      "mean_clv": null,
+      "model": null,
+      "market": null
+    },
+    "neural-platt": {
+      "forecasts": 0,
+      "finals": 0,
+      "signals": 0,
+      "fills": 0,
+      "settled": 0,
+      "units": 0,
+      "roi": null,
+      "closing_pairs": 0,
+      "mean_clv": null,
+      "model": null,
+      "market": null
+    },
+    "neural-anchored": {
+      "forecasts": 0,
+      "finals": 0,
+      "signals": 0,
+      "fills": 0,
+      "settled": 0,
+      "units": 0,
+      "roi": null,
+      "closing_pairs": 0,
+      "mean_clv": null,
+      "model": null,
+      "market": null
+    }
+  }
+}

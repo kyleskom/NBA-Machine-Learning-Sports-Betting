@@ -1,0 +1,426 @@
+{
+  "version": 1,
+  "sources": {
+    "propline": {
+      "name": "PropLine free sportsbook odds",
+      "access": "free",
+      "evidence": [
+        "https://prop-line.com/terms",
+        "https://prop-line.com/pricing",
+        "https://prop-line.com/docs"
+      ],
+      "uses": {"archive": "allowed", "train": "allowed", "paper": "allowed", "redistribute": "restricted"},
+      "notes": "Private research and simulated trades only. The free plan allows 1,000 requests and 5 GB per UTC day. Exclude paid-only Caesars, bet365 and Circa. US odds can lag and may differ in New York. PropLine grants no league rights to game statistics."
+    },
+    "the_odds_api": {
+      "name": "The Odds API free current odds",
+      "access": "free",
+      "evidence": [
+        "https://the-odds-api.com/terms-and-conditions.html",
+        "https://the-odds-api.com/",
+        "https://the-odds-api.com/liveapi/guides/v4/",
+        "https://the-odds-api.com/sports-odds-data/bookmaker-apis.html"
+      ],
+      "uses": {"archive": "allowed", "train": "allowed", "paper": "allowed", "redistribute": "restricted"},
+      "notes": "500 credits per month. A moneyline board for up to ten explicit bookmakers costs one credit. Free NY candidates are DraftKings, FanDuel, BetMGM, BetRivers, theScore Bet (espnbet) and Bally Bet. Caesars, Fanatics, Circa and historical odds require payment. Pinnacle can lag. Keep raw data private."
+    },
+    "sharpapi": {
+      "name": "SharpAPI free delayed odds",
+      "access": "free",
+      "evidence": [
+        "https://sharpapi.io/terms",
+        "https://sharpapi.io/pricing",
+        "https://docs.sharpapi.io/en/concepts/pinnacle-odds-changed-at/"
+      ],
+      "uses": {"archive": "allowed", "train": "allowed", "paper": "allowed", "redistribute": "restricted"},
+      "notes": "One free key, 12 requests per minute, DraftKings and FanDuel only. The 60-second delay applies even if the feed timestamp advances. Internal retention and modeling are allowed. User-facing displays require delay disclosure and attribution, with further limits on historical prices and numeric closing line value."
+    },
+    "oddspapi": {
+      "name": "OddsPapi free pregame and settled odds",
+      "access": "free",
+      "evidence": [
+        "https://oddspapi.io/en/legal/terms",
+        "https://oddspapi.io/en/pricing",
+        "https://oddspapi.io/en/docs/get-historical-odds",
+        "https://oddspapi.io/en/docs/requests-and-quota",
+        "https://oddspapi.io/en/docs/data-freshness"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "250 requests per month. Settled history since January 2026 costs no quota but stops at exhaustion. Allow three seconds per history call and at most three books per game. Pinnacle is delayed 30 seconds. Verify durable reuse rights. Historical changes cannot establish local pregame receipt."
+    },
+    "therundown": {
+      "name": "TheRundown free pregame odds",
+      "access": "free",
+      "evidence": [
+        "https://therundown.io/terms-and-privacy",
+        "https://therundown.io/blog/free-sports-odds-api"
+      ],
+      "uses": {"archive": "restricted", "train": "restricted", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "DraftKings, FanDuel and BetMGM delayed five minutes. Limits are 20,000 data points per day and 200,000 per month. Free operational caching is limited to 24 hours. Model development and backtesting permissions start on paid plans."
+    },
+    "sports_game_odds": {
+      "name": "SportsGameOdds Amateur",
+      "access": "free",
+      "evidence": [
+        "https://sportsgameodds.com/terms",
+        "https://sportsgameodds.com/pricing",
+        "https://sportsgameodds.com/docs/basics/setup"
+      ],
+      "uses": {"archive": "restricted", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Card required even for Amateur. Avoid paid trials. 2,500 returned objects per month, ten requests per minute and ten-minute refresh. Recheck listed brands. The terms require data deletion within 30 days after termination, subject to narrow exceptions."
+    },
+    "odds_api_io": {
+      "name": "Odds-API.io",
+      "access": "restricted",
+      "evidence": [
+        "https://odds-api.io/terms",
+        "https://odds-api.io/pricing/free"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "New free keys are paused. Unauthenticated catalog access excludes odds. Do not assume a grandfathered account."
+    },
+    "preciseapi": {
+      "name": "PreciseAPI Sandbox",
+      "access": "restricted",
+      "evidence": [
+        "https://preciseapi.com/legal/terms",
+        "https://preciseapi.com/legal/acceptable-use",
+        "https://preciseapi.com/pricing"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Only 50 one-time free credits. Ongoing odds access, webhooks and streaming require paid plans."
+    },
+    "unabated": {
+      "name": "Gambly and Unabated free API",
+      "access": "restricted",
+      "evidence": [
+        "https://www.unabated.com/terms",
+        "https://www.unabated.com/odds-api/free"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Free access requires monthly deeplink traffic targets. A private simulation cannot assume eligibility."
+    },
+    "covers_board": {
+      "name": "Covers NBA board with FanDuel and BetMGM pregame prices",
+      "access": "unverified",
+      "evidence": [
+        "https://www.covers.com/sport/basketball/nba/odds",
+        "src/DataProviders/CoversOddsProvider.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "On-demand comparison only. The board publication time applies to the display. Book update times, availability in New York and rights to reuse the feed are unverified."
+    },
+    "espn_scoreboard": {
+      "name": "ESPN NBA scoreboard with DraftKings pregame prices",
+      "access": "unverified",
+      "evidence": [
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+        "src/DataProviders/EspnOddsProvider.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "On-demand forecast display only. A response timestamp cannot establish when DraftKings changed a price or whether that price is available in New York. No rights to retain or reuse the feed have been verified."
+    },
+    "sbr": {
+      "name": "Sportsbook Review automated scoreboard and price history",
+      "access": "restricted",
+      "evidence": [
+        "https://www.sportsbookreview.com/terms-of-use/",
+        "src/DataProviders/SbrOddsProvider.py",
+        "src/markets/price_archive.py",
+        "src/Process-Data/Get_Odds_Data.py"
+      ],
+      "uses": {"archive": "restricted", "train": "restricted", "paper": "restricted", "redistribute": "restricted"},
+      "notes": "The site bars automated extraction and copying. The sbrscrape library also queries OddsTrader, which has separate terms. An open source client provides no data license."
+    },
+    "oddstrader": {
+      "name": "OddsTrader via sbrscrape",
+      "access": "unverified",
+      "evidence": [
+        "https://www.oddstrader.com/terms-of-use/",
+        "src/DataProviders/SbrOddsProvider.py",
+        "requirements-forecast.txt"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Automated collection may require written permission. No such permission is documented here. Do not republish proprietary feeds or assume another source's permissions."
+    },
+    "manual": {
+      "name": "User-entered sportsbook prices",
+      "access": "unverified",
+      "evidence": [
+        "src/forecast/live.py",
+        "https://sportsbook.draftkings.com/legal/ny-terms-of-use"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Manual entry alone establishes neither the source terms nor the time a book offered the price. DraftKings NY bars automated collection from its site and app. Verify each source separately."
+    },
+    "nba_stats": {
+      "name": "NBA Stats direct feeds",
+      "access": "restricted",
+      "evidence": [
+        "https://www.nba.com/termsofuse",
+        "https://www.nba.com/stats/help/faq",
+        "config.toml",
+        "src/Players/ingest.py",
+        "src/Players/nba_reports.py",
+        "scripts/backfill_lineups.py",
+        "scripts/backfill_schedule.py"
+      ],
+      "uses": {"archive": "restricted", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Team aggregates, logs, schedules, daily lineups, rotations and play-by-play. The FAQ limits statistics to viewing. Section 9 restricts databases and prohibits gambling use. Private simulation and training rights for this pipeline remain unverified."
+    },
+    "nba_reports": {
+      "name": "NBA official injury report PDFs",
+      "access": "unverified",
+      "evidence": [
+        "https://www.nba.com/termsofuse",
+        "https://www.nba.com/players/injury-report",
+        "src/Players/nba_reports.py",
+        "src/Players/archive.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "The NBA permits limited personal downloads where offered. Public reports do not establish permission for automated historical collection, model use or simulation. Record publication and actual receipt separately."
+    },
+    "hoopr": {
+      "name": "SportsDataverse hoopR raw NBA Stats mirror",
+      "access": "free",
+      "evidence": [
+        "https://github.com/sportsdataverse/hoopR-nba-stats-raw#license",
+        "https://creativecommons.org/licenses/by/4.0/",
+        "https://www.nba.com/termsofuse",
+        "Data/history/lineups.source.json"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "SportsDataverse grants CC BY 4.0 for its contribution. Credit the creator, link the license and describe changes. The mirror expressly excludes upstream rights and betting lines from its grant."
+    },
+    "tank01": {
+      "name": "Tank01 Fantasy Stats via RapidAPI",
+      "access": "free",
+      "evidence": [
+        "https://www.tank01.com/",
+        "https://rapidapi.com/tank01/api/tank01-fantasy-stats",
+        "https://rapidapi.com/page/terms",
+        "https://www.nba.com/termsofuse",
+        "Flask/app.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Optional Flask player details. Basic advertises 1,000 calls per month for testing. Verify account and provider terms before reuse. NBA headshots require separate rights."
+    },
+    "schedule_csv": {
+      "name": "Bundled UTC season schedules",
+      "access": "unverified",
+      "evidence": [
+        "Data/nba-2023-UTC.csv",
+        "Data/nba-2024-UTC.csv",
+        "Data/nba-2025-UTC.csv",
+        "Data/nba-2026-UTC.csv",
+        "src/markets/store.py",
+        "https://fixturedownload.com/results/nba-2026",
+        "https://fixturedownload.com/terms"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Fixture Download matches the 2026 format and opening game. The files lack verified provenance and reuse terms. The manual board and trial calendar must ignore embedded results before tip."
+    },
+    "schedule_history": {
+      "name": "Historical NBA schedule supplement",
+      "access": "unverified",
+      "evidence": [
+        "Data/nba-history-UTC.csv",
+        "scripts/backfill_schedule.py",
+        "https://www.nba.com/termsofuse"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "NBA schedule entries matched after the fact to completed games. The supplement lacks verified contemporaneous receipts and separate reuse permission."
+    },
+    "team_data": {
+      "name": "Historical team snapshots",
+      "access": "unverified",
+      "evidence": [
+        "Data/TeamData.sqlite",
+        "src/Process-Data/Get_Data.py",
+        "config.toml",
+        "https://www.nba.com/termsofuse",
+        "https://www.nba.com/stats/help/faq"
+      ],
+      "uses": {"archive": "restricted", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "NBA Stats team aggregates feed the pregame builder, rest calculation and live features. The local database carries no separate permission to reuse the upstream statistics."
+    },
+    "odds_data": {
+      "name": "Historical sportsbook prices and finals",
+      "access": "unverified",
+      "evidence": [
+        "Data/OddsData.sqlite",
+        "README.md",
+        "src/Process-Data/Get_Odds_Data.py",
+        "https://www.sportsbookreview.com/terms-of-use/",
+        "https://www.oddstrader.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Legacy rows, restored prices from 2026/major and scraped finals have mixed provenance. Many lack book IDs or observation times. Exclude from simulated fills and closing line evidence."
+    },
+    "dataset": {
+      "name": "Pregame and legacy training tables",
+      "access": "unverified",
+      "evidence": [
+        "Data/dataset.sqlite",
+        "src/Process-Data/Create_Games.py",
+        "src/forecast/train.py",
+        "https://www.nba.com/termsofuse",
+        "https://www.sportsbookreview.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Joins team snapshots with historical odds and outcomes. Upstream permissions remain unresolved. Older tables can contain same-day leakage."
+    },
+    "player_observations": {
+      "name": "Local player and injury database",
+      "access": "unverified",
+      "evidence": [
+        "src/Players/store.py",
+        "src/forecast/injuries.py",
+        "docs/CAPTURE.md",
+        "https://www.nba.com/termsofuse",
+        "https://github.com/sportsdataverse/hoopR-nba-stats-raw#license"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Data/player_observations.sqlite combines NBA logs, finals, injury PDFs, daily lineups, rotation history and derived features. Resolve each underlying source before using a subset."
+    },
+    "market_observations": {
+      "name": "Local multi-book observations and trial records",
+      "access": "unverified",
+      "evidence": [
+        "src/markets/store.py",
+        "src/forecast/capture.py",
+        "src/forecast/prospective.py",
+        "https://www.sportsbookreview.com/terms-of-use/",
+        "https://www.oddstrader.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
+      "notes": "Data/market_observations.sqlite can contain SBR and OddsTrader payloads, calendar snapshots, signals and settlements. Verify origin per receipt. A new provider cannot clear older records."
+    },
+    "paper_ledger": {
+      "name": "Local first-observation paper ledger",
+      "access": "unverified",
+      "evidence": [
+        "src/forecast/paper.py",
+        "README.md",
+        "https://www.sportsbookreview.com/terms-of-use/",
+        "https://www.oddstrader.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Data/paper.sqlite stores initial prices and model outputs with later results. Review input rights separately. First observations cannot reconstruct price movement or executable fills."
+    },
+    "market_study": {
+      "name": "Frozen market research and forward training snapshot",
+      "access": "unverified",
+      "evidence": [
+        "Data/market-study.csv.gz",
+        "docs/MARKET_STUDY.md",
+        "src/forecast/forward_models.py",
+        "https://www.nba.com/termsofuse",
+        "https://www.sportsbookreview.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Combines team, player, injury and lineup features with historical prices and labels. A frozen hash proves file identity only. Prices lack verified contemporaneous receipts and the inputs retain separate rights."
+    },
+    "lineups": {
+      "name": "Five-player possession archive",
+      "access": "unverified",
+      "evidence": [
+        "Data/history/lineups.csv.gz",
+        "Data/history/lineups.source.json",
+        "https://github.com/sportsdataverse/hoopR-nba-stats-raw#license",
+        "https://creativecommons.org/licenses/by/4.0/",
+        "https://www.nba.com/termsofuse"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Derived from direct NBA rotations and play-by-play plus the SportsDataverse mirror. Preserve the attribution and changes in the manifest. CC BY 4.0 covers only the contributor's rights."
+    },
+    "active_units": {
+      "name": "Projected active units",
+      "access": "unverified",
+      "evidence": [
+        "Data/history/active-units.csv.gz",
+        "src/forecast/active_units.py",
+        "docs/lineup-study/README.md",
+        "https://www.nba.com/termsofuse",
+        "https://github.com/sportsdataverse/hoopR-nba-stats-raw#license"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Weights historical five-player units with projected participation. Requires review of lineup, player log and injury source rights."
+    },
+    "injuries_1345": {
+      "name": "Early injury report features",
+      "access": "unverified",
+      "evidence": [
+        "Data/history/injuries-1345.csv.gz",
+        "docs/HISTORICAL_INJURIES.md",
+        "https://www.nba.com/termsofuse"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Reconstructed from NBA report PDFs, schedules and player histories. Published timestamps alone cannot prove when the reports were available locally."
+    },
+    "late_lineups": {
+      "name": "Late injury projection changes",
+      "access": "unverified",
+      "evidence": [
+        "Data/history/late-lineups.csv.gz",
+        "src/forecast/late_lineups.py",
+        "https://www.nba.com/termsofuse"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Reconstructed differences between earlier and later NBA report projections. Missing coverage remains unknown. Review underlying reports, logs and schedule rights."
+    },
+    "prices_untimed": {
+      "name": "Postgame bookmaker price sample",
+      "access": "restricted",
+      "evidence": [
+        "Data/history/prices-untimed.csv.gz",
+        "Data/history/prices-untimed.source.json",
+        "https://www.sportsbookreview.com/terms-of-use/"
+      ],
+      "uses": {"archive": "restricted", "train": "restricted", "paper": "restricted", "redistribute": "restricted"},
+      "notes": "SBR snapshots fetched after games. These cannot support pregame features, fills or closing line comparisons. Colorado BetRivers prices do not verify NY pricing."
+    },
+    "consensus_2026": {
+      "name": "minmaxxxer 2026–27 consensus sample",
+      "access": "free",
+      "evidence": [
+        "Data/history/consensus-2026.csv",
+        "Data/history/consensus-2026.source.json",
+        "https://huggingface.co/datasets/minmaxxxer/nba-odds-2026-27",
+        "https://creativecommons.org/licenses/by/4.0/",
+        "https://www.nba.com/termsofuse"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "restricted", "redistribute": "unverified"},
+      "notes": "The uploader labels the sample CC BY 4.0. Keep attribution, license and changes. Third-party rights and local NBA joins are separate. The manifest excludes these untimed summaries from decisions, closing line value and returns."
+    },
+    "model_bundles": {
+      "name": "Existing forecast and candidate weights",
+      "access": "unverified",
+      "evidence": [
+        "Models/forecast.json",
+        "Models/evaluation.json",
+        "src/Utils/legacy_models.json",
+        "src/forecast/forward_models.py",
+        "README.md",
+        "https://www.nba.com/termsofuse",
+        "https://www.sportsbookreview.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Trace each default, legacy, injury and forward model to its training inputs and applicable terms. A checksum or a new quote provider cannot establish the rights to existing model inputs."
+    },
+    "study_outputs": {
+      "name": "Historical predictions and research exports",
+      "access": "unverified",
+      "evidence": [
+        "docs/closing-study/registration.json",
+        "docs/lineup-study/selection.json",
+        "docs/news-study/selection.json",
+        "docs/MARKET_STUDY.md",
+        "https://www.nba.com/termsofuse",
+        "https://www.sportsbookreview.com/terms-of-use/"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "Saved decisions, predictions and study tables can include historical prices, game labels and model inputs. Check each export against its sources before further use. Replayed results remain retrospective."
+    }
+  }
+}

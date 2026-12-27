@@ -1,0 +1,62 @@
+{
+  "nn_ml": {
+    "path": "pregame/nn_ml.keras",
+    "sha256": "f25e4e7be8942146a02c11e9d7b83cbf9278f7da2d3e1e6b2cda71f87dad6b80",
+    "schema": "nn-team-v1",
+    "classes": [
+      "away",
+      "home"
+    ],
+    "calibration": "none"
+  },
+  "nn_uo": {
+    "path": "pregame/nn_uo.keras",
+    "sha256": "2a8c85174be3c52fa5d88cbe693d92d64f4f83a4a413ab8ba859f79be9b91e51",
+    "schema": "nn-team-v1",
+    "classes": [
+      "under",
+      "over",
+      "push"
+    ],
+    "calibration": "none"
+  },
+  "xgb_ml": {
+    "path": "pregame/xgb_ml.json",
+    "sha256": "98bad6ac1420a8dab5969311e261e52e3a5d502e4a6f94da315075cf054957a4",
+    "schema": "xgb-team-v1",
+    "classes": [
+      "away",
+      "home"
+    ],
+    "calibration": [
+      {
+        "a": -5.190214596708076,
+        "b": 2.7734240306421016
+      }
+    ]
+  },
+  "xgb_uo": {
+    "path": "pregame/xgb_uo.json",
+    "sha256": "4e47eaa5ce889cda53a12c3eb6179851092a4f283430482043975f44c378850b",
+    "schema": "xgb-team-v1",
+    "classes": [
+      "under",
+      "over",
+      "push"
+    ],
+    "calibration": [
+      {
+        "a": -0.9279431445605553,
+        "b": 0.4682088730869625
+      },
+      {
+        "a": -0.3148161838726884,
+        "b": 0.1907559272856877
+      },
+      {
+        "a": 20.953562025479446,
+        "b": 4.505833876903556
+      }
+    ]
+  }
+}

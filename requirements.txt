@@ -1,10 +1,6 @@
-colorama==0.4.6
-pandas==2.1.1
-sbrscrape==0.0.12
+-r requirements-forecast.txt
+# Legacy team-model training and inference (Python 3.11).
 tensorflow==2.14.0
-#tensorflow-metal==1.1.0
 xgboost==2.0.0
-tqdm==4.66.1
-flask==3.0.0
+tqdm>=4.66.5,<5
 scikit-learn==1.3.1
-toml==0.10.2

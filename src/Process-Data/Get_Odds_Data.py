@@ -1,19 +1,27 @@
 import argparse
+import math
 import os
 import random
+import re
 import sqlite3
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import toml
-from sbrscrape import Scoreboard
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, os.fspath(BASE_DIR))
 
+from src.DataProviders.SbrOddsProvider import scoreboard
+from src.DataProviders.seasons import iter_dates, season_bounds, season_on
+from src.Utils.Data_Validation import canonical_team, quote_identifier, select_odds_table, valid_result  # noqa: E402
+
+EASTERN = ZoneInfo("America/New_York")
 CONFIG_PATH = BASE_DIR / "config.toml"
 DB_PATH = BASE_DIR / "Data" / "OddsData.sqlite"
 MIN_DELAY_SECONDS = 1
@@ -24,16 +32,9 @@ def load_config():
     return toml.load(CONFIG_PATH)
 
 
-def iter_dates(start_date, end_date):
-    date_pointer = start_date
-    while date_pointer <= end_date:
-        yield date_pointer
-        date_pointer += timedelta(days=1)
-
-
 def fetch_scoreboard(date_pointer):
     try:
-        return Scoreboard(date=date_pointer)
+        return SimpleNamespace(games=scoreboard(date_pointer))
     except Exception as exc:
         print(f"Failed to fetch odds data for {date_pointer}: {exc}")
         return None
@@ -42,21 +43,17 @@ def fetch_scoreboard(date_pointer):
 def parse_date_value(value):
     if isinstance(value, datetime):
         return value.date()
-    if isinstance(value, str):
+    try:
+        return datetime.fromisoformat(str(value)).date()
+    except ValueError:
+        # Older tables can contain dates with unpadded months and days.
+        if not isinstance(value, str):
+            return None
         for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
             try:
                 return datetime.strptime(value, fmt).date()
             except ValueError:
                 continue
-        try:
-            return datetime.fromisoformat(value).date()
-        except ValueError:
-            return None
-    if value is None:
-        return None
-    try:
-        return datetime.fromisoformat(str(value)).date()
-    except ValueError:
         return None
 
 
@@ -69,183 +66,178 @@ def table_exists(con, table_name):
 
 
 def select_current_season(config, today):
-    for season_key, value in config["get-odds-data"].items():
-        start_date = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-        end_date = datetime.strptime(value["end_date"], "%Y-%m-%d").date()
-        if start_date <= today <= end_date:
-            return season_key, value, start_date, end_date
-    return None, None, None, None
+    return season_on(config["get-odds-data"], today)
 
 
 def get_existing_dates(con, season_key):
     if not table_exists(con, season_key):
         return set()
-    cursor = con.execute(f'SELECT DISTINCT Date FROM "{season_key}"')
-    dates = set()
-    for (value,) in cursor.fetchall():
-        date_value = parse_date_value(value)
-        if date_value:
-            dates.add(date_value)
-    return dates
+    cursor = con.execute(f'SELECT DISTINCT Date FROM {quote_identifier(season_key)}')
+    return {day for (value,) in cursor if (day := parse_date_value(value))}
 
 
-def get_teams_last_played(con, season_key, before_date):
-    if not table_exists(con, season_key):
-        return {}
-    df = pd.read_sql_query(
-        f'SELECT Date, Home, Away FROM "{season_key}" WHERE Date < ?',
-        con,
-        params=[before_date],
-    )
-    teams_last_played = {}
-    for row in df.itertuples(index=False):
-        date_value = parse_date_value(row.Date)
-        if not date_value:
-            continue
-        teams_last_played[row.Home] = max(date_value, teams_last_played.get(row.Home, date_value))
-        teams_last_played[row.Away] = max(date_value, teams_last_played.get(row.Away, date_value))
-    return teams_last_played
-
-
-def get_existing_games_by_date(con, season_key, start_date, end_date):
-    if not table_exists(con, season_key):
-        return {}
-    df = pd.read_sql_query(
-        f'SELECT Date, Home, Away FROM "{season_key}" WHERE Date BETWEEN ? AND ?',
-        con,
-        params=[start_date, end_date],
-    )
-    games_by_date = {}
-    for row in df.itertuples(index=False):
-        date_value = parse_date_value(row.Date)
-        if not date_value:
-            continue
-        games_by_date.setdefault(date_value, []).append((row.Home, row.Away))
-    return games_by_date
+def optional_price(game, market, sportsbook):
+    prices = game.get(market)
+    if not isinstance(prices, dict):
+        return None
+    try:
+        price = float(prices.get(sportsbook))
+    except (TypeError, ValueError):
+        return None
+    return price if math.isfinite(price) and abs(price) >= 100 else None
 
 
 def append_game_rows(game_rows, date_pointer, game, sportsbook, teams_last_played):
+    """Accept only explicit finals for this Eastern game day and a complete book."""
+    status = str(game.get("status", "")).strip().lower()
+    if not re.fullmatch(r"final(?:[ /-]*[0-9]*ot)?|completed|finished", status):
+        return
+    tip = None
+    if game.get("date"):
+        tip = datetime.fromisoformat(game["date"])
+        if tip.tzinfo is None or tip.astimezone(EASTERN).date() != date_pointer:
+            return
+
+    home, away = (canonical_team(game[key] or "") for key in ("home_team", "away_team"))
+    if not home or not away or home == away:
+        return
+    scores = [float(game[key]) for key in ("home_score", "away_score")]
+    if not all(score.is_integer() and score > 0 for score in scores):
+        return
+    points, margin = int(sum(scores)), int(scores[0] - scores[1])
+    if not valid_result(points, margin):
+        return
+
+    total, spread, home_ml, away_ml = (
+        float(game[key][sportsbook]) for key in ("total", "away_spread", "home_ml", "away_ml")
+    )
+    if not all(map(math.isfinite, (total, spread, home_ml, away_ml))):
+        return
+    if not 120 <= total <= 350 or not (2 * total).is_integer() or min(abs(home_ml), abs(away_ml)) < 100:
+        return
+
     def days_rest(team):
-        last_played = teams_last_played.get(team)
-        if last_played is None:
-            return 7
-        return (date_pointer - last_played).days
+        previous = teams_last_played.get(team)
+        return (date_pointer - previous).days if previous else 7
 
-    home_team = game["home_team"]
-    away_team = game["away_team"]
-    home_days = days_rest(home_team)
-    away_days = days_rest(away_team)
-
-    teams_last_played[home_team] = date_pointer
-    teams_last_played[away_team] = date_pointer
-
+    home_days, away_days = days_rest(home), days_rest(away)
+    if min(home_days, away_days) < 1:
+        return
     game_rows.append({
-        "Date": date_pointer,
-        "Home": home_team,
-        "Away": away_team,
-        "OU": game["total"][sportsbook],
-        "Spread": game["away_spread"][sportsbook],
-        "ML_Home": game["home_ml"][sportsbook],
-        "ML_Away": game["away_ml"][sportsbook],
-        "Points": game["away_score"] + game["home_score"],
-        "Win_Margin": game["home_score"] - game["away_score"],
-        "Days_Rest_Home": home_days,
-        "Days_Rest_Away": away_days,
+        "Date": date_pointer.isoformat(), "Home": home, "Away": away,
+        "OU": total, "Spread": spread, "ML_Home": home_ml, "ML_Away": away_ml,
+        "Points": points, "Win_Margin": margin,
+        "Days_Rest_Home": home_days, "Days_Rest_Away": away_days,
+        "Sportsbook": sportsbook, "TipUTC": tip.astimezone(timezone.utc).isoformat() if tip else None,
+        "OverOdds": optional_price(game, "over_odds", sportsbook),
+        "UnderOdds": optional_price(game, "under_odds", sportsbook),
     })
+    teams_last_played[home] = teams_last_played[away] = date_pointer
 
 
 def collect_odds_for_dates(dates, sportsbook, teams_last_played):
-    df_data = []
-    for date_pointer in dates:
-        print("Getting odds data:", date_pointer)
-        sb = fetch_scoreboard(date_pointer)
-        if not sb or not hasattr(sb, "games") or not sb.games:
-            time.sleep(random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
-            continue
-
-        for game in sb.games:
+    rows = []
+    empty = []
+    for day in dates:
+        print("Getting odds data:", day)
+        sb = fetch_scoreboard(day)
+        if not getattr(sb, "games", None):
+            empty.append(day.isoformat())
+        for game in getattr(sb, "games", []) or []:
             try:
-                append_game_rows(df_data, date_pointer, game, sportsbook, teams_last_played)
-            except KeyError:
-                print(f"No {sportsbook} odds data found for game: {game}")
-
+                if isinstance(game, dict):
+                    append_game_rows(rows, day, game, sportsbook, teams_last_played)
+            except (KeyError, TypeError, ValueError) as exc:
+                print(f"Skipped malformed or incomplete {sportsbook} game on {day}: {exc}")
         time.sleep(random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
+    if empty:
+        print("No board returned (idle date or feed gap):", ", ".join(empty))
+    return rows
 
-    return df_data
+
+def merge_finals(con, table, rows):
+    """Reconcile by game, preserving earlier prices and games omitted by a partial response."""
+    if not rows:
+        print(f"No complete finals returned for {table}. No changes made.")
+        return
+    if not table_exists(con, table):
+        pd.DataFrame(rows).head(0).to_sql(table, con, index=False)
+    name = quote_identifier(table)
+    columns = ", ".join(map(quote_identifier, rows[0]))
+    parameters = ", ".join(f":{key}" for key in rows[0])
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        present = {item[1] for item in con.execute(f"PRAGMA table_info({name})")}
+        for column, kind in (("Sportsbook", "TEXT"), ("TipUTC", "TEXT"),
+                             ("OverOdds", "REAL"), ("UnderOdds", "REAL")):
+            if column not in present:
+                con.execute(f'ALTER TABLE {name} ADD COLUMN "{column}" {kind}')
+        existing = {}
+        for rowid, day, home, away, points, margin in con.execute(
+            f'SELECT rowid, Date, Home, Away, Points, Win_Margin FROM {name}'
+        ):
+            key = (parse_date_value(day), canonical_team(home), canonical_team(away))
+            existing[key] = (rowid, points, margin)
+        for row in rows:
+            game = existing.get((parse_date_value(row["Date"]), row["Home"], row["Away"]))
+            if game is None:
+                con.execute(f"INSERT INTO {name} ({columns}) VALUES ({parameters})", row)
+            elif (game[1], game[2]) != (row["Points"], row["Win_Margin"]):
+                con.execute(f"UPDATE {name} SET Points=?, Win_Margin=? WHERE rowid=?",
+                            (row["Points"], row["Win_Margin"], game[0]))
+
+        # An inserted game can change rest for later games already in the table.
+        last = {}
+        updates = []
+        for rowid, raw_day, home, away, points, margin, home_rest, away_rest in con.execute(
+            f"SELECT rowid, Date, Home, Away, Points, Win_Margin, Days_Rest_Home, Days_Rest_Away "
+            f"FROM {name} ORDER BY Date"
+        ):
+            day = parse_date_value(raw_day)
+            if not day or points is None or margin is None or not valid_result(points, margin):
+                continue
+            teams = (canonical_team(home), canonical_team(away))
+            rest = [(day - last[team]).days if team in last else 7 for team in teams]
+            if min(rest) < 1:
+                raise ValueError(f"Conflicting games on {day} for {teams}")
+            last[teams[0]] = last[teams[1]] = day
+            if rest != [home_rest, away_rest]:
+                updates.append((*rest, rowid))
+        con.executemany(f"UPDATE {name} SET Days_Rest_Home=?, Days_Rest_Away=? WHERE rowid=?", updates)
 
 
-def backfill_season(con, season_key, value, sportsbook, today):
-    start_date = datetime.strptime(value["start_date"], "%Y-%m-%d").date()
-    end_date = datetime.strptime(value["end_date"], "%Y-%m-%d").date()
-    fetch_end = min(today - timedelta(days=1), end_date)
-
-    existing_by_date = get_existing_games_by_date(con, season_key, start_date, fetch_end)
-    teams_last_played = {}
-    new_rows = []
-
-    for date_pointer in iter_dates(start_date, fetch_end):
-        if date_pointer in existing_by_date:
-            for home_team, away_team in existing_by_date[date_pointer]:
-                teams_last_played[home_team] = date_pointer
-                teams_last_played[away_team] = date_pointer
-            continue
-
-        sb = fetch_scoreboard(date_pointer)
-        if not sb or not hasattr(sb, "games") or not sb.games:
-            time.sleep(random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
-            continue
-
-        print("Backfilling odds data:", date_pointer)
-        for game in sb.games:
-            try:
-                append_game_rows(new_rows, date_pointer, game, sportsbook, teams_last_played)
-            except KeyError:
-                print(f"No {sportsbook} odds data found for game: {game}")
-
-        time.sleep(random.randint(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
-
-    if new_rows:
-        df = pd.DataFrame(new_rows)
-        df.to_sql(season_key, con, if_exists="append", index=False)
+def backfill_season(con, season_key, value, sportsbook, today, *, incremental=False):
+    start, end = season_bounds(value)
+    end = min(today, end)
+    table = select_odds_table(con, season_key) or f"odds_{season_key}"
+    if incremental:
+        # Revisit the latest two days to fill partially available slates.
+        existing = [d for d in get_existing_dates(con, table) if start <= d <= end]
+        if existing:
+            start = max(start, max(existing) - timedelta(days=1))
+    if start <= end:
+        rows = collect_odds_for_dates(iter_dates(start, end), sportsbook, {})
+        merge_finals(con, table, rows)
 
 
 def main(sportsbook="fanduel", backfill=False, season=None, today=None, db_path=DB_PATH):
     config = load_config()
     if today is None:
-        today = datetime.today().date()
-
+        today = datetime.now(EASTERN).date()
+    seasons = config["get-odds-data"]
+    if season and season not in seasons:
+        raise ValueError(f"Unknown season {season}")
+    if backfill:
+        keys = [season] if season else seasons.keys()
+    else:
+        key = select_current_season(config, today)[0] or select_current_season(config, today - timedelta(days=1))[0]
+        if not key:
+            print("No completed game day in configured seasons:", today)
+            return
+        keys = [key]
     with sqlite3.connect(db_path) as con:
-        if backfill:
-            season_items = config["get-odds-data"].items()
-            if season:
-                season_items = [
-                    (key, value) for key, value in season_items if key == season
-                ]
-                if not season_items:
-                    print("Season not found in config:", season)
-                    return
-            for season_key, value in season_items:
-                backfill_season(con, season_key, value, sportsbook, today)
-            return
-
-        season_key, value, start_date, end_date = select_current_season(config, today)
-        if not season_key:
-            print("No current season found for today:", today)
-            return
-
-        fetch_end = min(today, end_date)
-        existing_dates = get_existing_dates(con, season_key)
-        latest_date = max(existing_dates) if existing_dates else None
-        fetch_start = start_date if latest_date is None else latest_date + timedelta(days=1)
-        if fetch_start > fetch_end:
-            print("No new odds dates to fetch. Latest date:", latest_date)
-            return
-
-        teams_last_played = get_teams_last_played(con, season_key, fetch_start)
-        df_data = collect_odds_for_dates(iter_dates(fetch_start, fetch_end), sportsbook, teams_last_played)
-        if df_data:
-            df = pd.DataFrame(df_data)
-            df.to_sql(season_key, con, if_exists="append", index=False)
+        for key in keys:
+            backfill_season(con, key, seasons[key], sportsbook, today, incremental=not backfill)
 
 
 if __name__ == "__main__":
@@ -258,7 +250,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--backfill",
         action="store_true",
-        help="Fetch missing odds dates for seasons in config.toml.",
+        help="Revisit all past game dates in configured seasons to repair gaps and partial finals.",
     )
     parser.add_argument(
         "--season",

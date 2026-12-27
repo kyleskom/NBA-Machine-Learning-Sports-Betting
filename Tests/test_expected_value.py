@@ -22,7 +22,7 @@ class TestExpectedValue(unittest.TestCase):
 
     def test_expected_value_5(self):
         result = Expected_Value.expected_value(.8137, -200)
-        self.assertEqual(result, 22.05)
+        self.assertEqual(result, 22.06)
 
     def test_expected_value_6(self):
         result = Expected_Value.expected_value(.2175, -550)

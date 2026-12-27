@@ -1,186 +1,180 @@
+"""Build a separate pregame dataset without changing archived training tables."""
+
+import argparse
 import sqlite3
-from datetime import datetime
+import sys
+from bisect import bisect_left
+from collections import Counter
+from contextlib import closing
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import toml
 
-from src.Utils.Dictionaries import (
-    team_index_07,
-    team_index_08,
-    team_index_12,
-    team_index_13,
-    team_index_14,
-    team_index_current,
+BASE_DIR = Path(__file__).resolve().parents[2]
+sys.path.insert(1, str(BASE_DIR))
+
+from src.DataProviders.seasons import season_bounds, season_on
+from src.Utils.rest import recent_games
+from src.Utils.Data_Validation import (  # noqa: E402
+    canonical_team, read_table, select_odds_table, table_names, validate_games,
 )
 
-BASE_DIR = Path(__file__).resolve().parents[2]
 CONFIG_PATH = BASE_DIR / "config.toml"
 ODDS_DB_PATH = BASE_DIR / "Data" / "OddsData.sqlite"
 TEAMS_DB_PATH = BASE_DIR / "Data" / "TeamData.sqlite"
 OUTPUT_DB_PATH = BASE_DIR / "Data" / "dataset.sqlite"
-OUTPUT_TABLE = "dataset_2012-26"
-
-TEAM_INDEX_BY_SEASON = {
-    "2007-08": team_index_07,
-    "2008-09": team_index_08,
-    "2009-10": team_index_08,
-    "2010-11": team_index_08,
-    "2011-12": team_index_08,
-    "2012-13": team_index_12,
-    "2013-14": team_index_13,
-    "2014-15": team_index_14,
-    "2015-16": team_index_14,
-    "2016-17": team_index_14,
-    "2017-18": team_index_14,
-    "2018-19": team_index_14,
-    "2019-20": team_index_14,
-    "2020-21": team_index_14,
-    "2021-22": team_index_14,
-    "2022-23": team_index_current,
-    "2023-24": team_index_current,
-    "2024-25": team_index_current,
-    "2025-26": team_index_current,
-}
-
-
-def table_exists(con, table_name):
-    cursor = con.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-        (table_name,),
-    )
-    return cursor.fetchone() is not None
+OUTPUT_TABLE = "dataset_pregame"
+MAX_SNAPSHOT_AGE = timedelta(days=7)
 
 
 def normalize_date(value):
-    if isinstance(value, datetime):
-        return value.date().isoformat()
-    if hasattr(value, "date"):
+    return datetime.fromisoformat(str(value)).date().isoformat()
+
+
+def snapshot_dates(con):
+    dates = []
+    for table in table_names(con):
         try:
-            return value.date().isoformat()
-        except Exception:
-            pass
-    return str(value)
+            if date.fromisoformat(table).isoformat() == table:
+                dates.append(table)
+        except ValueError:
+            continue
+    return sorted(dates)
 
 
-def get_team_index_map(season_key):
-    if season_key in TEAM_INDEX_BY_SEASON:
-        return TEAM_INDEX_BY_SEASON[season_key]
-    try:
-        start_year = int(season_key.split("-")[0])
-    except (ValueError, IndexError):
-        return team_index_current
-    return team_index_current if start_year >= 2022 else team_index_14
-
-
-def fetch_team_table(teams_con, date_str):
-    if not table_exists(teams_con, date_str):
+def prior_snapshot(dates, game_day, season_start):
+    """Daily stats include that day's results. Never admit same-day or prior-season data."""
+    index = bisect_left(dates, game_day) - 1
+    if index < 0 or dates[index] < season_start:
         return None
-    return pd.read_sql_query(f'SELECT * FROM "{date_str}"', teams_con)
-
-
-def build_game_features(team_df, home_team, away_team, index_map):
-    home_index = index_map.get(home_team)
-    away_index = index_map.get(away_team)
-    if home_index is None or away_index is None:
+    if date.fromisoformat(game_day) - date.fromisoformat(dates[index]) > MAX_SNAPSHOT_AGE:
         return None
-    if len(team_df.index) != 30:
+    return dates[index]
+
+
+def fetch_team_table(con, snapshot_day):
+    frame = read_table(con, snapshot_day)
+    if not {"TEAM_NAME", "TEAM_ID", "Date"}.issubset(frame):
+        raise ValueError(f"Snapshot {snapshot_day} missing team identity or date")
+    if not frame.Date.eq(snapshot_day).all():
+        raise ValueError(f"Snapshot dates disagree with table {snapshot_day}")
+    names = frame.TEAM_NAME.map(canonical_team)
+    if names.duplicated().any() or frame.TEAM_ID.duplicated().any():
+        raise ValueError(f"Ambiguous team identity in snapshot {snapshot_day}")
+    frame = frame.drop(columns=["TEAM_ID", "Date", "index"], errors="ignore")
+    return frame.set_index(names).to_dict("index")
+
+
+def build_game_features(teams, home_team, away_team):
+    home, away = canonical_team(home_team), canonical_team(away_team)
+    if home == away or home not in teams or away not in teams:
         return None
-
-    home_team_series = team_df.iloc[home_index]
-    away_team_series = team_df.iloc[away_index]
-    return pd.concat([
-        home_team_series,
-        away_team_series.rename(index={col: f"{col}.1" for col in team_df.columns.values}),
-    ])
+    return {**teams[home], **{f"{key}.1": value for key, value in teams[away].items()}}
 
 
-def select_odds_table(odds_con, season_key):
-    candidates = [
-        f"odds_{season_key}_new",
-        f"odds_{season_key}",
-        f"{season_key}_new",
-        f"{season_key}",
-    ]
-    for table_name in candidates:
-        if table_exists(odds_con, table_name):
-            return table_name
-    return None
+def verified_board(rows, day, evidence):
+    """Apply the historical snapshot selection and reconciliation to a v2 slate."""
+    from src.Players.identity import team_name
+
+    _, _, start, _ = season_on(toml.load(CONFIG_PATH)["get-data"], day)
+    if start is None:
+        raise ValueError(f"No configured season for {day}")
+    with closing(sqlite3.connect(evidence.team_db.as_uri() + "?mode=ro", uri=True)) as db:
+        snapshot = prior_snapshot(snapshot_dates(db), day.isoformat(), start.isoformat())
+        if snapshot is None:
+            raise ValueError(f"No recent prior team snapshot for {day}")
+        teams = fetch_team_table(db, snapshot)
+    records = []
+    for row in rows:
+        home, away = team_name(row["home"]), team_name(row["away"])
+        stats = build_game_features(teams, home, away)
+        if stats is None:
+            raise ValueError(f"Missing prior statistics for {away} at {home}")
+        records.append(dict(stats, Home=home, Away=away, Date=day.isoformat(),
+                            SnapshotDate=snapshot, fair=row["fair"], OU=row.get("total")))
+    frame = pd.DataFrame(records).drop(columns=["TEAM_NAME", "TEAM_NAME.1"])
+    ready, audit = evidence.prepare(frame, labels=False)
+    if len(ready) != len(frame):
+        raise ValueError(f"Unverified pregame evidence: {audit.status.value_counts().to_dict()}")
+    return ready
+
+
+def season_games(odds_con, teams_con, dates, season_key, config):
+    odds_table = select_odds_table(odds_con, season_key)
+    if not odds_table:
+        print(f"{season_key}: no odds table")
+        return
+    odds = read_table(odds_con, odds_table)
+    issues = validate_games(odds, odds_table)
+    if any("row" not in issue for issue in issues):
+        raise ValueError(f"{odds_table}: {issues[0]['detail']}")
+    invalid = {issue["row"] for issue in issues}
+    skipped = Counter(invalid_odds=len(invalid))
+    odds = odds.drop(index=list(invalid))
+    odds["Date"] = odds.Date.map(normalize_date)
+    season_start, season_end = season_bounds(config)
+    start, end = season_start.isoformat(), season_end.isoformat()
+
+    available = set(dates)
+    for game_day, games in odds.groupby("Date", sort=True):
+        if not start <= game_day <= end:
+            skipped["outside_season"] += len(games)
+            continue
+        snapshot_day = prior_snapshot(dates, game_day, start)
+        if snapshot_day is None:
+            skipped["no_recent_prior_snapshot"] += len(games)
+            continue
+        teams = fetch_team_table(teams_con, snapshot_day)
+        seen = recent_games(teams_con, date.fromisoformat(game_day), available, season_start)
+        for row in games.itertuples(index=False):
+            features = build_game_features(teams, row.Home, row.Away)
+            if features is None:
+                skipped["team_unavailable"] += 1
+                continue
+            points, line = float(row.Points), float(row.OU)
+            yield {
+                **features, "Date": game_day, "Date.1": game_day, "SnapshotDate": snapshot_day,
+                "Score": points, "Home-Team-Win": int(float(row.Win_Margin) > 0),
+                "OU": line, "OU-Cover": 2 if points == line else int(points > line),
+                "Days-Rest-Home": min(row.Days_Rest_Home, seen.get(canonical_team(row.Home), 7)),
+                "Days-Rest-Away": min(row.Days_Rest_Away, seen.get(canonical_team(row.Away), 7)),
+            }
+    print(f"{season_key}: skipped {dict(skipped)}")
 
 
 def main():
     config = toml.load(CONFIG_PATH)
-
-    scores = []
-    win_margin = []
-    ou_values = []
-    ou_cover = []
-    games = []
-    days_rest_away = []
-    days_rest_home = []
-
-    with sqlite3.connect(ODDS_DB_PATH) as odds_con, sqlite3.connect(TEAMS_DB_PATH) as teams_con:
-        for season_key in config["create-games"].keys():
-            print(season_key)
-            odds_table = select_odds_table(odds_con, season_key)
-            if not odds_table:
-                print(f"Missing odds tables for {season_key}.")
-                continue
-
-            odds_df = pd.read_sql_query(f'SELECT * FROM "{odds_table}"', odds_con)
-            if odds_df.empty:
-                print(f"No odds data for {season_key}.")
-                continue
-
-            index_map = get_team_index_map(season_key)
-
-            for row in odds_df.itertuples(index=False):
-                date_str = normalize_date(row.Date)
-                team_df = fetch_team_table(teams_con, date_str)
-                if team_df is None:
-                    continue
-
-                game = build_game_features(team_df, row.Home, row.Away, index_map)
-                if game is None:
-                    continue
-
-                scores.append(row.Points)
-                ou_values.append(row.OU)
-                days_rest_home.append(row.Days_Rest_Home)
-                days_rest_away.append(row.Days_Rest_Away)
-                win_margin.append(1 if row.Win_Margin > 0 else 0)
-
-                if row.Points < row.OU:
-                    ou_cover.append(0)
-                elif row.Points > row.OU:
-                    ou_cover.append(1)
-                else:
-                    ou_cover.append(2)
-
-                games.append(game)
-
-    if not games:
-        print("No game rows produced. Check odds and team tables.")
-        return
-
-    season = pd.concat(games, ignore_index=True, axis=1).T
-    frame = season.drop(columns=["TEAM_ID", "TEAM_ID.1"], errors="ignore")
-    frame["Score"] = np.asarray(scores)
-    frame["Home-Team-Win"] = np.asarray(win_margin)
-    frame["OU"] = np.asarray(ou_values)
-    frame["OU-Cover"] = np.asarray(ou_cover)
-    frame["Days-Rest-Home"] = np.asarray(days_rest_home)
-    frame["Days-Rest-Away"] = np.asarray(days_rest_away)
-
-    for field in frame.columns.values:
-        if "TEAM_" in field or "Date" in field:
-            continue
-        frame[field] = frame[field].astype(float)
-
-    with sqlite3.connect(OUTPUT_DB_PATH) as con:
-        frame.to_sql(OUTPUT_TABLE, con, if_exists="replace", index=False)
+    with closing(sqlite3.connect(ODDS_DB_PATH.as_uri() + "?mode=ro", uri=True)) as odds_con, \
+         closing(sqlite3.connect(TEAMS_DB_PATH.as_uri() + "?mode=ro", uri=True)) as teams_con:
+        dates = snapshot_dates(teams_con)
+        rows = [row for key, season in config["create-games"].items()
+                for row in season_games(odds_con, teams_con, dates, key, season)]
+    if not rows:
+        raise ValueError("No usable pregame rows. Check odds and team snapshots.")
+    frame = pd.DataFrame(rows).sort_values("Date", kind="stable")
+    metadata = {"TEAM_NAME", "TEAM_NAME.1", "Date", "Date.1", "SnapshotDate"}
+    numeric = frame.columns.difference(metadata)
+    frame[numeric] = frame[numeric].astype(float)
+    if not np.isfinite(frame[numeric].to_numpy()).all():
+        raise ValueError("Non-finite inputs or inconsistent snapshot schema")
+    with closing(sqlite3.connect(OUTPUT_DB_PATH)) as con:
+        # Populate staging first. Swap only after a successful insert.
+        frame.to_sql("_pregame_staging", con, if_exists="replace", index=False)
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(f'DROP TABLE IF EXISTS "{OUTPUT_TABLE}"')
+            con.execute(f'ALTER TABLE "_pregame_staging" RENAME TO "{OUTPUT_TABLE}"')
+    print(f"Wrote {len(frame)} games to {OUTPUT_TABLE}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--injuries", action="store_true", help="Join official reports to existing pregame games")
+    if parser.parse_args().injuries:
+        from src.forecast.injuries import create_dataset
+        create_dataset()
+    else:
+        main()

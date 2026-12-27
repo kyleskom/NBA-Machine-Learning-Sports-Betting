@@ -1,230 +1,200 @@
-from datetime import date
-import json
-from flask import Flask, render_template,jsonify
-from functools import lru_cache
-import subprocess, requests, re, time
+"""Read-only forecast board and optional player lookups."""
 
+from datetime import datetime
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+from zoneinfo import ZoneInfo
 
-@lru_cache()
-def fetch_fanduel(ttl_hash=None):
-    del ttl_hash
-    return fetch_game_data(sportsbook="fanduel")
+from flask import Flask, abort, jsonify, render_template, request
+import requests
 
-@lru_cache()
-def fetch_draftkings(ttl_hash=None):
-    del ttl_hash
-    return fetch_game_data(sportsbook="draftkings")
+# Also support launching from inside Flask/ with "flask run".
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-@lru_cache()
-def fetch_betmgm(ttl_hash=None):
-    del ttl_hash
-    return fetch_game_data(sportsbook="betmgm")
-
-def fetch_game_data(sportsbook="fanduel"):
-    cmd = ["python", "main.py", "-xgb", f"-odds={sportsbook}"]
-    stdout = subprocess.check_output(cmd, cwd="../").decode()
-    data_re = re.compile(r'\n(?P<home_team>[\w ]+)(\((?P<home_confidence>[\d+\.]+)%\))? vs (?P<away_team>[\w ]+)(\((?P<away_confidence>[\d+\.]+)%\))?: (?P<ou_pick>OVER|UNDER) (?P<ou_value>[\d+\.]+) (\((?P<ou_confidence>[\d+\.]+)%\))?', re.MULTILINE)
-    ev_re = re.compile(r'(?P<team>[\w ]+) EV: (?P<ev>[-\d+\.]+)', re.MULTILINE)
-    odds_re = re.compile(r'(?P<away_team>[\w ]+) \((?P<away_team_odds>-?\d+)\) @ (?P<home_team>[\w ]+) \((?P<home_team_odds>-?\d+)\)', re.MULTILINE)
-    games = {}
-    for match in data_re.finditer(stdout):
-        game_dict = {'away_team': match.group('away_team').strip(),
-                     'home_team': match.group('home_team').strip(),
-                     'away_confidence': match.group('away_confidence'),
-                     'home_confidence': match.group('home_confidence'),
-                     'ou_pick': match.group('ou_pick'),
-                     'ou_value': match.group('ou_value'),
-                     'ou_confidence': match.group('ou_confidence')}
-        for ev_match in ev_re.finditer(stdout):
-            if ev_match.group('team') == game_dict['away_team']:
-                game_dict['away_team_ev'] = ev_match.group('ev')
-            if ev_match.group('team') == game_dict['home_team']:
-                game_dict['home_team_ev'] = ev_match.group('ev')
-        for odds_match in odds_re.finditer(stdout):
-            if odds_match.group('away_team') == game_dict['away_team']:
-                game_dict['away_team_odds'] = odds_match.group('away_team_odds')
-            if odds_match.group('home_team') == game_dict['home_team']:
-                game_dict['home_team_odds'] = odds_match.group('home_team_odds')
-
-        print(json.dumps(game_dict, sort_keys=True, indent=4))
-        games[f"{game_dict['away_team']}:{game_dict['home_team']}"] = game_dict
-    return games
-
-
-def get_ttl_hash(seconds=600):
-    """Return the same value withing `seconds` time period"""
-    return round(time.time() / seconds)
-
+from src.Utils.Expected_Value import expected_value
+from src.forecast import BOOKS, SOURCES
 
 app = Flask(__name__)
-app.jinja_env.add_extension('jinja2.ext.loopcontrols')
+EASTERN = ZoneInfo("America/New_York")
+RAPIDAPI_HOST = "tank01-fantasy-stats.p.rapidapi.com"
 
 
-@app.route("/")
+@app.after_request
+def response_headers(response):
+    if response.mimetype in ("text/html", "application/json"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+        "script-src 'self' https://cdn.jsdelivr.net; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+        "font-src https://fonts.gstatic.com; img-src 'self' data: https://cdn.nba.com"
+    )
+    return response
+
+
+def predict_all(books):
+    from src.forecast.live import predict_all as predict
+    return predict(books)
+
+
+def book_lines(game):
+    """Retain the scheduled home/away order regardless of the model favorite."""
+    for side in ("away", "home"):
+        prob = game["home_probability"] if side == "home" else 1 - game["home_probability"]
+        price = game[f"{side}_odds"]
+        yield {
+            "team": game[side],
+            "probability": prob,
+            "price": price,
+            "ev": expected_value(prob, price) if price is not None else None,
+        }
+
+
+@app.get("/")
 def index():
-    fanduel = fetch_fanduel(ttl_hash=get_ttl_hash())
-    draftkings = fetch_draftkings(ttl_hash=get_ttl_hash())
-    betmgm = fetch_betmgm(ttl_hash=get_ttl_hash())
-
-    return render_template('index.html', today=date.today(), data={"fanduel": fanduel, "draftkings": draftkings, "betmgm": betmgm})
-
-
-
-
-def get_player_data(team_abv):
-    """Fetch player data for a given team abbreviation"""
-    url = "https://tank01-fantasy-stats.p.rapidapi.com/getNBATeamRoster"
-    headers = {
-        "x-rapidapi-key": "a0f0cd0b5cmshfef96ed37a9cda6p1f67bajsnfcdd16f37df8",
-        "x-rapidapi-host": "tank01-fantasy-stats.p.rapidapi.com"
-    }
-    querystring = {"teamAbv": team_abv}
-    
+    games = {}
     try:
-        response = requests.get(url, headers=headers, params=querystring)
+        forecasts = predict_all(list(BOOKS))
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
+        app.logger.warning("Forecast unavailable (%s)", type(exc).__name__)
+        forecasts = {}
+    failures = BOOKS.keys() - forecasts.keys()
+    for book in BOOKS:
+        for game in forecasts.get(book, []):
+            matchup = game["away"], game["home"]
+            games.setdefault(matchup, {})[book] = dict(game, lines=list(book_lines(game)))
+
+    html = render_template(
+        "index.html", games=games, books=BOOKS, failures=failures, sources=SOURCES,
+        checked=datetime.now(EASTERN).strftime("%Y-%m-%d %H:%M %Z"),
+        rosters_enabled=bool(os.environ.get("RAPIDAPI_KEY")),
+    )
+    return html, 503 if len(failures) == len(BOOKS) else 200
+
+
+def ny_board(day, now):
+    from src.markets.ny_capture import local_board
+    return local_board(day, now)
+
+
+@app.get("/ny")
+def ny():
+    """Private, read-only view. A refresh must never trigger provider traffic."""
+    if (request.remote_addr not in ("127.0.0.1", "::1")
+            or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", request.host)
+            or "Forwarded" in request.headers or "X-Forwarded-For" in request.headers):
+        abort(403)
+    from src.markets.ny_books import BOOKS as ny_books
+    from src.markets.normalize import utc
+
+    now = datetime.now(EASTERN)
+    status = 200
+    try:
+        board = ny_board(now.date(), now)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        app.logger.warning("Local NY quotes unavailable (%s)", type(exc).__name__)
+        board = dict(day=now.date().isoformat(), as_of=now.isoformat(), games=[],
+                     issues=["The local price archive is unavailable."])
+        status = 503
+
+    def eastern(value):
+        return utc(value).astimezone(EASTERN).strftime("%I:%M %p %Z").lstrip("0")
+
+    return render_template("ny.html", board=board, books=ny_books, eastern=eastern), status
+
+
+class RosterUnavailable(Exception):
+    pass
+
+
+@app.errorhandler(RosterUnavailable)
+def roster_error(_exc):
+    return jsonify(success=False, error="Player data is unavailable."), 502
+
+
+def rapidapi_get(endpoint, **params):
+    try:
+        response = requests.get(
+            f"https://{RAPIDAPI_HOST}/{endpoint}",
+            headers={"x-rapidapi-key": os.environ["RAPIDAPI_KEY"], "x-rapidapi-host": RAPIDAPI_HOST},
+            params=params, timeout=(3, 8), allow_redirects=False,
+        )
+        response.raise_for_status()
         data = response.json()
-        
-        if data.get('statusCode') == 200:
-            formatted_players = []
-            roster = data.get('body', {}).get('roster', [])
-            
-            for player in roster:
-                # Format injury status
-                injury_status = "Healthy"
-                if player.get('injury'):
-                    injury_info = player['injury']
-                    if injury_info.get('designation'):
-                        injury_status = injury_info['designation']
-                        if injury_info.get('description'):
-                            injury_status += f" - {injury_info['description']}"
-                
-                formatted_player = {
-                    'name': player.get('longName'),
-                    'shortName': player.get('shortName'),
-                    'headshot': player.get('nbaComHeadshot'),
-                    'injury': injury_status,
-                    'position': player.get('pos'),
-                    'height': player.get('height'),
-                    'weight': player.get('weight'),
-                    'college': player.get('college'),
-                    'experience': player.get('exp'),
-                    'jerseyNum': player.get('jerseyNum'),
-                    'playerId': player.get('playerID'),
-                    'birthDate': player.get('bDay')
-                }
-                formatted_players.append(formatted_player)
-            
-            return {
-                'success': True,
-                'players': formatted_players
-            }
-        
-        return {
-            'success': False,
-            'error': 'Failed to fetch team data'
-        }
-        
-    except Exception as e:
-        print(f"Error in get_player_data: {str(e)}")
-        return {
-            'success': False,
-            'error': str(e)
-        }
+    except (requests.RequestException, ValueError) as exc:
+        raise RosterUnavailable from exc
+    if (response.status_code != 200 or not isinstance(data, dict)
+            or data.get("statusCode") != 200 or not isinstance(data.get("body"), dict)):
+        raise RosterUnavailable
+    return data["body"]
 
 
-@app.route("/team-data/<team_name>")
+def format_player(player, *, roster=False):
+    injury = player.get("injury")
+    status = None
+    if isinstance(injury, dict) and injury.get("designation"):
+        status = injury["designation"]
+        if injury.get("description"):
+            status = f"{status} – {injury['description']}"
+    shot = player.get("nbaComHeadshot")
+    return {
+        "name": player.get("longName"), "position": player.get("pos"),
+        "number": player.get("jerseyNum"), "team": player.get("team"),
+        "height": player.get("height"), "weight": player.get("weight"),
+        "experience": player.get("exp"), "college": player.get("college"),
+        "jerseyNum": player.get("jerseyNum"), "shortName": player.get("shortName"),
+        "playerId": player.get("playerID"), "birthDate": player.get("bDay"),
+        "injury": status if roster else injury, "injuryStatus": status,
+        "headshot": shot if isinstance(shot, str) and shot.startswith("https://cdn.nba.com/") else None,
+    }
+
+
+def disabled():
+    return jsonify(success=False, error="Player lookups are disabled."), 503
+
+
+@app.get("/team-data/<team_name>")
 def team_data(team_name):
-    # Convert full team name to abbreviation using the existing dictionary
-    team_abv = team_abbreviations.get(team_name)
-    
-    if not team_abv:
-        return jsonify({
-            'success': False,
-            'error': f'Team abbreviation not found for {team_name}'
-        })
-    
-    # Fetch and return the player data
-    result = get_player_data(team_abv)
-    return jsonify(result)
+    if not os.environ.get("RAPIDAPI_KEY"):
+        return disabled()
+    abv = team_abbreviations.get(team_name)
+    if not abv:
+        return jsonify(success=False, error="Unknown team."), 404
+    roster = rapidapi_get("getNBATeamRoster", teamAbv=abv).get("roster")
+    if not isinstance(roster, list) or any(not isinstance(p, dict) for p in roster):
+        raise RosterUnavailable
+    return jsonify(success=True, players=[format_player(p, roster=True) for p in roster])
 
 
-    
-@app.route("/player-stats/<player_id>")
+@app.get("/player-stats/<player_id>")
 def player_stats(player_id):
-    headers = {
-        "x-rapidapi-key": "a0f0cd0b5cmshfef96ed37a9cda6p1f67bajsnfcdd16f37df8",
-        "x-rapidapi-host": "tank01-fantasy-stats.p.rapidapi.com"
-    }
-    
-    # First get player info
-    info_url = "https://tank01-fantasy-stats.p.rapidapi.com/getNBAPlayerInfo"
-    info_querystring = {"playerID": player_id}
-    
-    # Then get game stats
-    games_url = "https://tank01-fantasy-stats.p.rapidapi.com/getNBAGamesForPlayer"
-    games_querystring = {
-        "playerID": player_id,
-        "season": "2024",
-    }
-    
-    try:
-        # Get both responses
-        info_response = requests.get(info_url, headers=headers, params=info_querystring)
-        games_response = requests.get(games_url, headers=headers, params=games_querystring)
-        
-        info_data = info_response.json()
-        games_data = games_response.json()
-        
-        if info_data.get('statusCode') == 200 and games_data.get('statusCode') == 200:
-            # Process games data
-            games = list(games_data['body'].values())
-            games.sort(key=lambda x: x['gameID'], reverse=True)
-            recent_games = games[:10]
-            
-            # Get player info
-            player_info = info_data['body']
-            
-            # Format injury info
-            injury_status = "Healthy"
-            if player_info.get('injury'):
-                injury_info = player_info['injury']
-                injury_status = injury_info
+    if not os.environ.get("RAPIDAPI_KEY"):
+        return disabled()
+    if not re.fullmatch(r"[0-9]{1,12}", player_id):
+        return jsonify(success=False, error="Invalid player ID."), 400
+    today = datetime.now(EASTERN)
+    season = today.year if today.month >= 10 else today.year - 1
+    info = rapidapi_get("getNBAPlayerInfo", playerID=player_id)
+    history = rapidapi_get("getNBAGamesForPlayer", playerID=player_id, season=str(season))
+    games = list(history.values())
+    if any(not isinstance(g, dict) or not isinstance(g.get("gameID"), str) for g in games):
+        raise RosterUnavailable
+    games.sort(key=lambda game: game["gameID"], reverse=True)
+    return jsonify(success=True, games=games[:10], player=format_player(info))
 
-            # Combine and return all data
-            return jsonify({
-                'success': True,
-                'games': recent_games,
-                'player': {
-                    'name': player_info.get('longName'),
-                    'position': player_info.get('pos'),
-                    'number': player_info.get('jerseyNum'),
-                    'height': player_info.get('height'),
-                    'weight': player_info.get('weight'),
-                    'team': player_info.get('team'),
-                    'college': player_info.get('college'),
-                    'experience': player_info.get('exp'),
-                    'headshot': player_info.get('nbaComHeadshot'),
-                    'injury': injury_status
-                }
-            })
-            
-        return jsonify({
-            'success': False,
-            'error': 'Failed to fetch player data'
-        })
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        })
 
-        
 team_abbreviations = {
     'Orlando Magic': 'ORL',
     'Minnesota Timberwolves': 'MIN',
     'Miami Heat': 'MIA',
     'Boston Celtics': 'BOS',
     'LA Clippers': 'LAC',
+    'Los Angeles Clippers': 'LAC',
     'Denver Nuggets': 'DEN',
     'Detroit Pistons': 'DET',
     'Atlanta Hawks': 'ATL',
