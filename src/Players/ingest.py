@@ -4,7 +4,6 @@ import argparse
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, timezone
-import hashlib
 import json
 import re
 import sqlite3
@@ -15,7 +14,7 @@ import pandas as pd
 from src.Utils.tools import data_headers
 from .http import FeedError, get_json
 from .identity import TEAM_NAMES, team_id
-from .store import DB_PATH, LOG_COLUMNS, NUMERIC, connect, log_run, timestamp
+from .store import DB_PATH, LOG_COLUMNS, NUMERIC, connect, game_fingerprint, log_run, timestamp
 
 NBA_URL = 'https://stats.nba.com/stats/leaguegamelog'
 PHASE = {'Regular Season': '2', 'Playoffs': '4'}
@@ -184,7 +183,7 @@ def ingest_season(con, season, season_type='Regular Season'):
         for game, (players, teams) in games.items():
             try:
                 rows, overtime = _validate_game(game, players, teams, season, season_type, fetched)
-                digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+                digest = game_fingerprint(rows)
                 previous = con.execute('SELECT fingerprint FROM player_game_finals WHERE game_id=?',
                                        (rows[0]['GAME_ID'],)).fetchone()
                 if previous:

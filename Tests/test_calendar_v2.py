@@ -1,6 +1,7 @@
 """Offline fixtures for the independent, receipt-aware calendar."""
 from contextlib import closing
 from datetime import date, datetime, timedelta
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -9,7 +10,7 @@ import unittest
 
 from src.forecast.calendar_v2 import Calendar, load
 from src.Players.identity import team_id
-from src.Players.store import initialize, NUMERIC, timestamp
+from src.Players.store import game_fingerprint, initialize, NUMERIC, timestamp
 
 
 RECEIVED = "2024-11-04T02:00:00+00:00"  # Nov 3 in Eastern time.
@@ -28,11 +29,9 @@ class CalendarTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(sql, values)
 
-    def game(self, number=1, day="2024-11-01", *, phase="Regular Season", marker=True, source="nba"):
+    def game(self, number=1, day="2024-11-01", *, phase="Regular Season", marker=True, source="nba", ot=0):
         game = f"nba:00{2 if phase == 'Regular Season' else 4}24{number:05}"
         with closing(sqlite3.connect(self.path)) as db, db:
-            if marker:
-                db.execute("INSERT INTO player_game_finals VALUES (?, 0, 'verified')", (game,))
             for team, opp, side, points in (("OKC", "BKN", "HOME", 20), ("BKN", "OKC", "AWAY", 18)):
                 for player in range(5):
                     row = dict.fromkeys(NUMERIC, 0)
@@ -40,10 +39,15 @@ class CalendarTests(unittest.TestCase):
                                TEAM_NAME=team, OPPONENT_TEAM_ID=team_id(opp), PLAYER_NAME="Player",
                                GAME_DATE=day, SEASON="2024-25", SEASON_TYPE=phase, HOME_AWAY=side,
                                SOURCE=source, FETCHED_AT=timestamp(RECEIVED), RAW_JSON="{}",
-                               MIN=48, PTS=points, FGM=points // 2)
+                               MIN=48 + 5 * ot, PTS=points, FGM=points // 2)
                     columns = ",".join(row)
                     params = ",".join("?" for _ in row)
                     db.execute(f"INSERT INTO player_game_logs ({columns}) VALUES ({params})", tuple(row.values()))
+            if marker:
+                db.row_factory = sqlite3.Row
+                rows = db.execute("SELECT * FROM player_game_logs WHERE GAME_ID=? ORDER BY PLAYER_ID", (game,))
+                digest = game_fingerprint(map(dict, rows))
+                db.execute("INSERT INTO player_game_finals VALUES (?, ?, ?)", (game, ot, digest))
         return game
 
     def neutral(self, *, mismatch=False):
@@ -95,14 +99,13 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(cal.previous("OKC", "2025-04-20").season_type, "Playoffs")
 
     def test_overtime_counts_once_and_requires_all_extra_minutes(self):
-        self.game()
-        self.execute("UPDATE player_game_finals SET overtimes=1")
-        with self.assertRaisesRegex(ValueError, "Incomplete minutes"):
-            load(self.path)
-        self.execute("UPDATE player_game_logs SET MIN=53")
+        self.game(ot=1)
         cal = load(self.path)
         self.assertEqual(cal.rest("BKN", "2024-11-02"), 1)
         self.assertEqual(cal.count("BKN", "2024-25", "2024-11-02"), 1)
+        self.execute("UPDATE player_game_logs SET MIN=48")
+        with self.assertRaisesRegex(ValueError, "Incomplete minutes"):
+            load(self.path)
 
     def test_cutoff_requires_whole_box_and_prior_eastern_date(self):
         self.game()
@@ -150,6 +153,22 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(gap.day, "2024-11-02")
         self.assertEqual(set(gap.teams), {team_id("MIA"), team_id("WAS")})
 
+    def test_partial_quarantine_receipts_preserve_all_uncertain_rest_dates(self):
+        for day in ("2024-11-01", "2024-11-02"):
+            players = [dict(GAME_DATE=day, TEAM_ID=team_id(team)) for team in ("MIA", "WAS")]
+            players.append(dict(GAME_DATE=day, TEAM_ID=12345))
+            # Only one team aggregate arrived. Neither team's rest is certain.
+            self.execute("INSERT INTO player_game_quarantine VALUES (?,?,?,?,?)", (
+                timestamp(RECEIVED), "2024-25/Regular Season", "0022400147",
+                "Expected two distinct NBA teams", json.dumps([players, players[:1]])))
+        cal = load(self.path, observed=OBSERVED)
+        self.assertEqual([g.day for g in cal.gaps], ["2024-11-01", "2024-11-02"])
+        for gap in cal.gaps:
+            self.assertEqual(set(gap.teams), {team_id("MIA"), team_id("WAS")})
+        self.assertIsNone(cal.previous("WAS", "2024-11-03"))
+        self.neutral()
+        self.assertFalse(load(self.path).gaps)
+
     def test_rejects_conflicting_sides_and_duplicate_identifiers(self):
         self.game()
         cal = load(self.path)
@@ -169,6 +188,23 @@ class CalendarTests(unittest.TestCase):
             load(self.path)
         self.execute("DELETE FROM player_game_logs WHERE PLAYER_ID='HOME0'")
         with self.assertRaisesRegex(ValueError, "Incomplete minutes"):
+            load(self.path)
+
+    def test_fingerprint_reproduces_ingestion_and_excludes_receipt_metadata(self):
+        original = [dict(PLAYER_ID="nba:1", PTS=20, MIN_SCALE=1, RAW_JSON="{}")]
+        expected = hashlib.sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()
+        stored = dict(original[0], PTS=20.0, MIN_SCALE=1.0, FETCHED_AT=RECEIVED, RAW_JSON='{"extra": 1}')
+        self.assertEqual(game_fingerprint([stored]), expected)
+        self.assertNotEqual(game_fingerprint([dict(stored, PTS=20.5)]), expected)
+
+    def test_balanced_score_edit_and_empty_box_cannot_replace_a_verified_final(self):
+        self.game()
+        self.execute("UPDATE player_game_logs SET PTS=PTS+2, FGM=FGM+1 WHERE PLAYER_ID='HOME0'")
+        self.assertFalse(load(self.path, observed=OBSERVED - timedelta(seconds=1)).games)
+        with self.assertRaisesRegex(ValueError, "fingerprint"):
+            load(self.path)
+        self.execute("DELETE FROM player_game_logs")
+        with self.assertRaisesRegex(ValueError, "Missing player rows"):
             load(self.path)
 
     def test_archive_is_read_only_and_missing_source_is_not_created(self):

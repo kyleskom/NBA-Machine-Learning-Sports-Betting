@@ -12,6 +12,19 @@ DETAILS = ['GAME_DATETIME','OPPONENT_TEAM_ID','HOME_AWAY','STARTER','DID_NOT_PLA
 LOG_COLUMNS = ['GAME_ID','PLAYER_ID','TEAM_ID','TEAM_NAME','PLAYER_NAME','GAME_DATE','SEASON','SEASON_TYPE'] + DETAILS + NUMERIC + ['SOURCE','FETCHED_AT','RAW_JSON']
 
 
+def game_fingerprint(rows):
+    """Hash normalized players in PLAYER_ID order, independently of receipt metadata."""
+    normalized = []
+    for row in rows:
+        # SQLite stores integral box scores and MIN_SCALE in REAL columns.
+        # Reproduce ingestion's integer JSON without rounding edited values.
+        player = {key: int(value) if isinstance(value, float) and value.is_integer() else value
+                  for key, value in row.items() if key not in ('FETCHED_AT', 'RAW_JSON')}
+        player['RAW_JSON'] = '{}'
+        normalized.append(player)
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
+
+
 def timestamp(value: datetime | str) -> str:
     """Timezone-aware and fixed width for chronological SQLite comparisons."""
     dt = datetime.fromisoformat(value) if isinstance(value, str) else value

@@ -17,7 +17,7 @@ import re
 import sqlite3
 
 from src.Players.identity import team_id
-from src.Players.store import DB_PATH, timestamp
+from src.Players.store import DB_PATH, LOG_COLUMNS, game_fingerprint, timestamp
 from . import EASTERN
 
 
@@ -118,33 +118,33 @@ class Calendar:
 
 
 def _finals(db, cutoff, before):
-    # The marker is committed atomically after reconciliation with NBA team
-    # totals. Group by all identity fields to expose disagreements between rows.
-    query = """
-        SELECT GAME_ID, GAME_DATE, SEASON, SEASON_TYPE, HOME_AWAY, TEAM_ID,
-               OPPONENT_TEAM_ID, FETCHED_AT, SUM(PTS), SUM(MIN), COUNT(*),
-               SUM(PTS != 2 * FGM + FG3M + FTM), OVERTIMES
-        FROM player_game_logs JOIN player_game_finals USING(game_id)
-        WHERE SOURCE='nba'
-        GROUP BY GAME_ID, GAME_DATE, SEASON, SEASON_TYPE, HOME_AWAY, TEAM_ID,
-                 OPPONENT_TEAM_ID, FETCHED_AT
-        ORDER BY GAME_ID
+    # Recheck each normalized box against the marker committed at ingestion.
+    # Even internally consistent edits can change the score or the winner.
+    fields = [name for name in LOG_COLUMNS if name != "RAW_JSON"]
+    query = f"""
+        SELECT f.game_id, f.overtimes, f.fingerprint, {", ".join("l." + name for name in fields)}
+        FROM player_game_finals f LEFT JOIN player_game_logs l USING(game_id)
+        WHERE l.SOURCE='nba' OR l.GAME_ID IS NULL
+        ORDER BY f.game_id, l.PLAYER_ID
     """
     for gid, group in groupby(db.execute(query), key=lambda row: row[0]):
-        rows = list(group)
-        if cutoff and any(row[1] >= before or timestamp(row[7]) > cutoff for row in rows):
+        records = list(group)
+        _, overtimes, fingerprint = records[0][:3]
+        rows = [dict(zip(fields, record[3:], strict=True)) for record in records]
+        if rows[0]["GAME_ID"] is None:
+            raise ValueError(f"Missing player rows for verified NBA final: {gid}")
+        if cutoff and any(r["GAME_DATE"] >= before or timestamp(r["FETCHED_AT"]) > cutoff for r in rows):
             continue
-        _, day, season, phase = rows[0][:4]
         points, minutes, players = Counter(), Counter(), Counter()
         for row in rows:
-            key = row[1:7]
-            points[key] += row[8]
-            minutes[key] += row[9]
-            players[key] += row[10]
-        # A marker alone must not let truncated or edited player rows become
-        # new labels. Match ingestion's half-minute rounding tolerance.
-        duration = 240 + 25 * rows[0][12]
-        if any(row[11] for row in rows) or any(
+            key = (row["GAME_DATE"], row["SEASON"], row["SEASON_TYPE"],
+                   row["HOME_AWAY"], row["TEAM_ID"], row["OPPONENT_TEAM_ID"])
+            points[key] += row["PTS"]
+            minutes[key] += row["MIN"]
+            players[key] += not row["DID_NOT_PLAY"]
+        # Match ingestion's half-minute rounding tolerance for active players.
+        duration = 240 + 25 * overtimes
+        if any(r["PTS"] != 2 * r["FGM"] + r["FG3M"] + r["FTM"] for r in rows) or any(
                 players[key] < 5 or abs(minutes[key] - duration) > players[key] / 2 for key in points):
             raise ValueError(f"Incomplete minutes or invalid scoring in verified NBA final: {gid}")
         home, away = (next((key for key in points if key[3] == side), None)
@@ -154,6 +154,9 @@ def _finals(db, cutoff, before):
                 or points[home] == points[away]
                 or any(not float(score).is_integer() or score <= 0 for score in points.values())):
             raise ValueError(f"Inconsistent verified NBA final: {gid}")
+        if game_fingerprint(rows) != fingerprint:
+            raise ValueError(f"Player rows differ from verified NBA final fingerprint: {gid}")
+        day, season, phase = home[:3]
         yield Final(gid, _day(day), team_id(home[4]), team_id(away[4]),
                     int(points[home]), int(points[away]), season, phase)
 
@@ -209,23 +212,36 @@ def _quarantine(db, verified, cutoff, before):
             if gid in verified or gid in neutral or (cutoff and timestamp(received) > cutoff):
                 continue
             players, teams = json.loads(payload)
-            evidence_rows = teams or players
-            if not evidence_rows:
+            # A missing team log may still have player rows. Keep all implicated
+            # dates and teams across partial receipts until the game is verified.
+            by_day = defaultdict(set)
+            for row in teams + players:
+                day = _day(row["GAME_DATE"])
+                if not cutoff or day < before:
+                    participants = by_day[day]
+                    try:
+                        participants.add(team_id(row["TEAM_ID"]))
+                    except ValueError:
+                        # The quarantine may itself be for an invalid player
+                        # franchise. Still record the known teams' uncertainty.
+                        continue
+            if not by_day:
                 continue
-            day = _day(evidence_rows[0]["GAME_DATE"])
-            if cutoff and day >= before:
-                continue
-            ids = tuple(sorted({team_id(t["TEAM_ID"]) for t in evidence_rows}))
-            gaps[gid] = Gap(day, ids, gid, error)
-            if error == "Inconsistent home/away sides":
+            for day, ids in by_day.items():
+                if (gid, day) in gaps:
+                    ids.update(gaps[gid, day].teams)
+                if not ids:
+                    raise ValueError(f"No identifiable team for quarantined game: {gid}")
+                gaps[gid, day] = Gap(day, tuple(sorted(ids)), gid, error)
+            if error == "Inconsistent home/away sides" and len(by_day) == 1:
+                day, = by_day
                 try:
                     evidence = _neutral(gid, scope, day, players, teams)
                 except (ValueError, KeyError, TypeError):
                     continue
                 if evidence:
                     neutral[gid] = evidence
-                    del gaps[gid]
-    return [a for pair in neutral.values() for a in pair], gaps.values()
+    return [a for pair in neutral.values() for a in pair], [g for g in gaps.values() if g.game_id not in neutral]
 
 
 def load(path=DB_PATH, *, observed=None):

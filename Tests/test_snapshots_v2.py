@@ -2,12 +2,15 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 
 from src.Players.identity import team_id
+from src.forecast import live
 from src.forecast.calendar_v2 import Appearance, Calendar, Final
+from src.forecast.pregame_v2 import Evidence
 from src.forecast.snapshots_v2 import audit
 
 
@@ -84,6 +87,24 @@ class TestSnapshotAudit(unittest.TestCase):
         self.assertEqual(result.away_last_game_date, PRIOR.day)
         self.assertEqual(result.away_lag_reason, "games_after_snapshot")
         self.assertEqual(result.snapshot_status, "verified")
+
+    def test_live_board_uses_the_same_recent_verified_snapshot_as_history(self):
+        evidence = Evidence(Calendar([PRIOR]), self.db, {})
+        board = [{"home": "NOP", "away": "CHA", "fair": .5, "total": 212.5}]
+        # There is no Sunday table. Saturday's verified table is still fresh.
+        monday = date(2012, 11, 5)
+        live_row = live.match_frame(board, monday, v2=evidence).iloc[0]
+        historical = self.check(Date=str(monday))
+        self.assertEqual(live_row.SnapshotDate, historical.snapshot_date)
+        self.assertEqual(live_row.snapshot_status, "verified")
+        with self.assertRaisesRegex(ValueError, "No recent prior"):
+            live.match_frame(board, date(2012, 11, 11), v2=evidence)
+        # Do not look past a more recent table that fails reconciliation.
+        with closing(sqlite3.connect(self.db)) as db:
+            pd.DataFrame([self.home, self.away]).assign(Date="2012-11-04", GP=2).to_sql(
+                "2012-11-04", db, index=False)
+        with self.assertRaisesRegex(ValueError, "gp_ahead_of_calendar"):
+            live.match_frame(board, monday, v2=evidence)
 
     def test_unexplained_lag_or_extra_game_fails_closed(self):
         earlier = Final("second", "2012-11-02", HOME, AWAY, 99, 91,

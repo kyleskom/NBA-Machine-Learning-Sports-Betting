@@ -16,7 +16,7 @@ import toml
 BASE_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(1, str(BASE_DIR))
 
-from src.DataProviders.seasons import season_bounds
+from src.DataProviders.seasons import season_bounds, season_on
 from src.Utils.rest import recent_games
 from src.Utils.Data_Validation import (  # noqa: E402
     canonical_team, read_table, select_odds_table, table_names, validate_games,
@@ -76,13 +76,16 @@ def build_game_features(teams, home_team, away_team):
 
 
 def verified_board(rows, day, evidence):
-    """Build v2 pregame rows with the same prior-day inputs as the historical audit."""
+    """Apply the historical snapshot selection and reconciliation to a v2 slate."""
     from src.Players.identity import team_name
 
-    snapshot = (day - timedelta(days=1)).isoformat()
+    _, _, start, _ = season_on(toml.load(CONFIG_PATH)["get-data"], day)
+    if start is None:
+        raise ValueError(f"No configured season for {day}")
     with closing(sqlite3.connect(evidence.team_db.as_uri() + "?mode=ro", uri=True)) as db:
-        if snapshot not in snapshot_dates(db):
-            raise ValueError(f"No prior team snapshot for {snapshot}")
+        snapshot = prior_snapshot(snapshot_dates(db), day.isoformat(), start.isoformat())
+        if snapshot is None:
+            raise ValueError(f"No recent prior team snapshot for {day}")
         teams = fetch_team_table(db, snapshot)
     records = []
     for row in rows:

@@ -26,7 +26,7 @@ The run uses the [locked inputs](baselines/phase-1.json), local verified player 
 
 ## What changed
 
-The [appearance calendar](../src/forecast/calendar_v2.py) contains 24,847 verified finals across regular seasons and playoffs. It checks team IDs and opponents, points, minutes including overtime, dates and home/away assignments. Eleven additional neutral-site games have independently consistent team and player records but ambiguous home assignments. They contribute to appearance history only. Their home/away labels stay quarantined.
+The [appearance calendar](../src/forecast/calendar_v2.py) contains 24,847 verified finals across regular seasons and playoffs. It checks team IDs and opponents, points, minutes including overtime, dates and home/away assignments. It also recomputes each game's player-record fingerprint and compares it with the one saved at ingestion. Eleven additional neutral-site games have independently consistent team and player records but ambiguous home assignments. They contribute to appearance history only. Their home/away labels stay quarantined.
 
 Rest counts Eastern calendar days since either team's previous verified game, regardless of venue or price availability. A back-to-back counts as one. The stored interval caps at seven and the existing model clips it at four. A scheduled or quoted game without a matching appearance can make the subsequent interval uncertain. The [builder](../src/forecast/pregame_v2.py) excludes the affected row until a verified appearance supersedes that gap. This covers missing Play-In and Cup records, as well as conflicting dates around postponements. Changing cities or team names does not reset history.
 
@@ -63,6 +63,6 @@ The change in training coverage explains much of the increase in bets. Against t
 
 ## Boundaries for future work
 
-- Historical and live-style builders produced identical feature vectors on 12 games across four dates, including a playoff slate. Tests also change later scores, lineup confirmations and injury receipts around the decision cutoff. The v2 forecast requires an aware receipt time matching its calendar and preceding tip. Historical team tables do not establish exact receipt times.
+- Historical and live-style builders select the latest earlier snapshot in the same season, up to seven days old, and apply the same reconciliation checks. They produced identical feature vectors on 12 games across four dates, including a playoff slate. Tests also change later scores, lineup confirmations and injury receipts around the decision cutoff. The v2 forecast requires an aware receipt time matching its calendar and preceding tip. Historical team tables do not establish exact receipt times.
 - The v2 research and forward paths are opt-in. A disagreement with the prior player-game date blocks the forward feature row. Version checks keep v2 features separate from frozen v1 weights. The default CLI, Flask board and registered trial continue to use v1.
 - Phase 3 should measure free, time-stamped price coverage and compare contemporaneous offers before any claim about attainable returns. Reconcile the 125 dropped fixtures only with independent evidence. Preserve the original prices, excluded keys and this run for comparison.
