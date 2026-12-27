@@ -6,6 +6,8 @@ For offline research, start with the [Phase 1 baseline and free data checks](doc
 
 The [Phase 2 report and repair guide](docs/PHASE_2.md) covers the 599 historical flags, corrected scores and rest, and matched walk-forward results. With the private verified finals archive available, run `python -m src.forecast.repair my-first-v2-run` to build a separate offline candidate. The standard forecasts and trial remain on v1.
 
+The [Phase 3 New York price capture guide](docs/PHASE_3.md) covers DraftKings and seven comparison books. Open [the private board](http://127.0.0.1:5000/ny) after starting Flask, or run `python -m src.markets.ny_worker board`. Both read local observations only. The separate collector requires an explicit free-tier opt-in. US reference prices cannot establish that an offer is available in New York.
+
 ## Quick start
 
 Run from the repository root using Python 3.11.
@@ -22,7 +24,7 @@ python -m flask --app Flask.app run
 
 The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. The default models use team and market inputs. The [optional injury forecast](#optional-injury-forecast) also uses official NBA reports.
 
-Books and coverage depend on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
+Standard forecast coverage depends on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
 
 When the provider supplies a price timestamp, the live forecast rejects future timestamps and quotes older than five minutes. Without that timestamp the quote age is unknown. Suspended moneylines are skipped. A suspended total leaves the moneyline forecast available. Manual prompts go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
 

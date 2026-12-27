@@ -26,11 +26,14 @@ def record(rows, path=LEDGER):
             observed = datetime.fromisoformat(row["observed"])
             if not observed <= now < tip or (now - observed).total_seconds() > 120:
                 raise ValueError("Cannot record a stale or started event")
-            con.execute("""INSERT INTO paper VALUES
-                (:day,:home,:away,:book,:model,:tip,:observed,:home_odds,:away_odds,
-                 :home_probability,:total,:over_probability,:paper_side,NULL)
-                ON CONFLICT(day, home, away, book, model) DO NOTHING""",
-                        dict(row, day=tip.astimezone(EASTERN).date().isoformat()))
+            # Older ledgers may already contain a mixed-case book. Keep their
+            # first observation without rewriting any historical row.
+            con.execute("""INSERT INTO paper
+                SELECT :day,:home,:away,:book,:model,:tip,:observed,:home_odds,:away_odds,
+                       :home_probability,:total,:over_probability,:paper_side,NULL
+                WHERE NOT EXISTS (SELECT 1 FROM paper WHERE day=:day AND home=:home AND away=:away
+                                  AND book=:book COLLATE NOCASE AND model=:model)""",
+                        dict(row, book=row["book"].lower(), day=tip.astimezone(EASTERN).date().isoformat()))
         return con.total_changes
 
 

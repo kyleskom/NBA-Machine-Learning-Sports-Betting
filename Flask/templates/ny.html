@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>New York moneylines · NBA Edge Lab</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='ny.css') }}">
+</head>
+<body>
+<header class="site-header">
+    <nav class="nav">
+        <div class="brand">
+            <div class="brand-mark">NBA</div>
+            <div class="brand-text">Edge Lab<small>Paper trading</small></div>
+        </div>
+        <a class="btn btn-ghost" href="{{ url_for('index') }}">Forecasts</a>
+        <a class="btn btn-ghost" href="{{ url_for('ny') }}">Refresh local board</a>
+    </nav>
+</header>
+<main class="section">
+    <div class="section-header">
+        <div>
+            <div class="eyebrow">Private research · {{ board.day }}</div>
+            <h1>New York moneylines</h1>
+            <p>DraftKings and seven peers · Full game · American odds</p>
+            <p>Reference prices may differ in New York. Refresh reads saved quotes only.</p>
+        </div>
+        <span class="chip">Checked {{ eastern(board.as_of) }}</span>
+    </div>
+    {% for issue in board.issues %}<p class="notice" role="status">{{ issue }}</p>{% endfor %}
+    <div class="picks-grid">
+    {% for game in board.games %}
+        <article class="game-card">
+            <div class="matchup">
+                <h2 id="game-{{ loop.index }}">{{ game.away }} <span class="at">at</span> {{ game.home }}</h2>
+                <time datetime="{{ game.tip }}">{{ eastern(game.tip) }}</time>
+            </div>
+            <p class="outcome">
+                <strong>{{ game.decision }}</strong>
+                DraftKings · {{ game.reason|replace('_', ' ') }}
+                <span>{{ game.peer_count }} verified NY peer{{ 's' if game.peer_count != 1 }}</span>
+            </p>
+            {% set observed = game.books.values()|rejectattr('status', 'equalto', 'missing')|list|length %}
+            <details{% if observed or loop.first %} open{% endif %}>
+            <summary>{{ observed }} of {{ books|length }} sportsbooks observed</summary>
+            <table aria-labelledby="game-{{ loop.index }}">
+                <thead><tr>
+                    <th scope="col">Sportsbook</th>
+                    <th scope="col" title="{{ game.away }}">Away</th>
+                    <th scope="col" title="{{ game.home }}">Home</th>
+                    <th scope="col">Price check</th>
+                </tr></thead>
+                <tbody>
+                {% for key, label in books.items() %}
+                    {% set quote = game.books[key] %}
+                    <tr>
+                        <th scope="row">{{ label }}
+                            {% if quote.provider %}
+                                <small>{{ {'propline': 'PropLine', 'the_odds_api': 'The Odds API'}.get(quote.provider, quote.provider) }} · {{ quote.region or 'Unknown' }}</small>
+                            {% endif %}
+                        </th>
+                        {% for price in (quote.away_odds, quote.home_odds) %}
+                            <td>{{ '%+d'|format(price) if price is number and quote.status in ('eligible', 'reference') else '—' }}</td>
+                        {% endfor %}
+                        <td class="check">
+                            <strong class="{{ quote.status }}">{{ 'Paper eligible' if quote.status == 'eligible' else quote.status|capitalize }}</strong>
+                            {% if quote.age_seconds is number %} · {{ quote.age_seconds|round(0, 'ceil')|int }}s{% endif %}
+                            {% if quote.reason and quote.reason != quote.status %}
+                                <small>{{ quote.reason|replace('_', ' ') }}</small>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </details>
+        </article>
+    {% else %}
+        <section class="game-card">
+            <h2>No saved games for this date</h2>
+            <p>PASS · Waiting for local quotes from any of these sportsbooks.</p>
+            <ul class="coverage">
+                {% for label in books.values() %}<li>{{ label }}</li>{% endfor %}
+            </ul>
+        </section>
+    {% endfor %}
+    </div>
+</main>
+</body>
+</html>
