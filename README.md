@@ -2,6 +2,8 @@
 
 Estimate moneyline probabilities and the probability of going over a posted total. The CLI and Flask board share the same models, prices and team statistics. **Real-money decisions stay at PASS.** The optional paper ledger simulates fixed stakes locally. There is no bet placement.
 
+Read the [comparison with master](docs/INTEGRATION_REVIEW.md) for changes to the data, how the three-book forecast works and the results of the verified model search.
+
 For offline research, start with the [Phase 1 baseline and free data checks](docs/BASELINE.md). Run `python -m src.forecast.baseline check` before refreshing data or training. The audit needs no account, API key or live quotes. It reports existing data defects separately from reproducibility.
 
 The [Phase 2 report and repair guide](docs/PHASE_2.md) covers the 599 historical flags, corrected scores and rest, and matched walk-forward results. With the private verified finals archive available, run `python -m src.forecast.repair my-first-v2-run` to build a separate offline candidate. The standard forecasts and trial remain on v1.
