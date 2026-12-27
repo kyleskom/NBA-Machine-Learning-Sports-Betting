@@ -19,7 +19,7 @@ sys.path.insert(1, os.fspath(BASE_DIR))
 
 from src.DataProviders.SbrOddsProvider import scoreboard
 from src.DataProviders.seasons import iter_dates, season_bounds, season_on
-from src.Utils.Data_Validation import canonical_team, quote_identifier, select_odds_table  # noqa: E402
+from src.Utils.Data_Validation import canonical_team, quote_identifier, select_odds_table, valid_result  # noqa: E402
 
 EASTERN = ZoneInfo("America/New_York")
 CONFIG_PATH = BASE_DIR / "config.toml"
@@ -74,11 +74,6 @@ def get_existing_dates(con, season_key):
         return set()
     cursor = con.execute(f'SELECT DISTINCT Date FROM {quote_identifier(season_key)}')
     return {day for (value,) in cursor if (day := parse_date_value(value))}
-
-
-def valid_result(points, margin):
-    return (120 <= points <= 400 and 0 < abs(margin) < points
-            and (points + margin) % 2 == 0 and (points - margin) % 2 == 0)
 
 
 def optional_price(game, market, sportsbook):

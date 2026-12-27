@@ -60,7 +60,7 @@ def index():
     games = {}
     try:
         forecasts = predict_all(list(BOOKS))
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
         app.logger.warning("Forecast unavailable (%s)", type(exc).__name__)
         forecasts = {}
     failures = BOOKS.keys() - forecasts.keys()

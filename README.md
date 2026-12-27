@@ -26,7 +26,9 @@ The local Flask server is for development. Deploy `Flask.app:app` with a product
 
 Standard forecast coverage depends on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
 
-When the provider supplies a price timestamp, the live forecast rejects future timestamps and quotes older than five minutes. Without that timestamp the quote age is unknown. Suspended moneylines are skipped. A suspended total leaves the moneyline forecast available. Manual prompts go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
+The default forecast checks price freshness again after inference. A provider timestamp must be no later than receipt and at most five minutes old. Without that timestamp the upstream age is unknown. A local observation expires after two minutes. For manual entry, that clock starts separately for each game when you enter its first moneyline. Prompts and retry messages go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
+
+The board skips suspended moneylines and games whose home and away teams are reversed from the schedule. A suspended total leaves the moneyline forecast available. If the automatic feed returns no usable prices for a scheduled slate, use manual entry with independently checked prices.
 
 ## Evaluation
 
@@ -51,7 +53,7 @@ python -m src.Process-Data.Get_Odds_Data --sportsbook fanduel
 python main.py --settle
 ```
 
-Each book, matchup, day and model keeps its first observation, including passes. Timestamps record local retrieval. Provider publication times are unknown. The paper rule risks one unit on the higher estimated moneyline return when it reaches 2% per unit. Settlement uses the original price and a matching local final. Games missing a final or rescheduled to another date remain open. Results across books may overlap. The ignored `Data/paper.sqlite` file stays local.
+Each book, matchup, day and model keeps its first observation, including passes. Timestamps record local retrieval. The paper rule risks one unit on the higher estimated moneyline return when it reaches 2% per unit. Settlement requires the recorded tip time to have passed and a matching local final with a valid score and margin. Games missing a valid final or rescheduled to another date remain open. Results across books may overlap. The ignored `Data/paper.sqlite` file stays local.
 
 ## Multi-book prices, player reports and feature importance
 

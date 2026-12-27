@@ -69,6 +69,14 @@ class MovementTests(unittest.TestCase):
                   away_ml={"a": 105})
         self.assertFalse(build_movement(self.rows, self.path).to_numpy().any())
 
+    def test_regressed_or_repeated_update_after_the_anchor_is_not_movement(self):
+        self.save(-10)
+        self.save(-1, home_ml={"a": -130, "b": -115})
+        self.save(0, home_ml={"a": -140, "b": -110},
+                  provider_time={"a": (self.now - timedelta(minutes=2)).isoformat(),
+                                 "b": (self.now - timedelta(minutes=1)).isoformat()})
+        self.assertFalse(build_movement(self.rows, self.path).to_numpy().any())
+
     def test_spread_requires_one_book_one_request_and_two_sides(self):
         self.save(-60)
         self.save(0, home_ml={"b": -120})

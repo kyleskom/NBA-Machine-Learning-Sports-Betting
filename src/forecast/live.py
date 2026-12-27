@@ -8,11 +8,11 @@ import sys
 import pandas as pd
 
 from src.DataProviders.SbrOddsProvider import scoreboard
-from src.Utils.Data_Validation import canonical_team, select_odds_table, quote_identifier
+from src.Utils.Data_Validation import canonical_team, select_odds_table, quote_identifier, valid_result
 from src.Utils.Dictionaries import team_index_current
 from src.Utils.Expected_Value import no_vig
 from src.Utils.rest import recent_games
-from src.markets.normalize import event_status, forecast_prices
+from src.markets.normalize import event_status, forecast_prices, fresh_price, provider_time, stamp
 from . import BUNDLE, EASTERN, ODDS, ROOT
 from .features import build
 from .model import predict
@@ -54,8 +54,9 @@ def board(books, now):
         games = []
         for home, away, tip in scheduled:
             if tip > datetime.now(timezone.utc) and home in team_index_current and away in team_index_current:
+                home_price = _prompt(f"{home} moneyline: ")
                 games.append(dict(home_team=home, away_team=away, date=tip.isoformat(), status="scheduled",
-                                  home_ml={"manual": _prompt(f"{home} moneyline: ")},
+                                  entered_at=datetime.now(timezone.utc), home_ml={"manual": home_price},
                                   away_ml={"manual": _prompt(f"{away} moneyline: ")},
                                   total={"manual": _prompt("Total (blank if unavailable): ")}))
     else:
@@ -68,6 +69,7 @@ def board(books, now):
 
 def quotes(games, books, now, scheduled):
     result = {book: [] for book in books}
+    fixtures = {(home, away) for home, away, _ in scheduled}
     seen = set()
     for game in games:
         try:
@@ -79,18 +81,26 @@ def quotes(games, books, now, scheduled):
                 or home == away or home not in team_index_current or away not in team_index_current
                 or event_status(game)[0] != "scheduled"):
             continue
-        if (home, away) in seen:
+        if (away, home) in fixtures:
+            continue
+        if home in seen or away in seen:
             raise ValueError("Conflicting sportsbook games")
-        seen.add((home, away))
+        seen.update((home, away))
         prices = forecast_prices(game, now, tip, include_spread=True)
         for book in books:
             key = book.strip().lower()
             if key not in prices:
                 continue
             hp, ap, line, handicap = prices[key]
+            provider = provider_time(game, key)
+            observed = game.get("entered_at", now) if key == "manual" else now
+            if key == "manual" and (now - observed).total_seconds() > 120:
+                print(f"Skipped expired manual prices for {away} at {home}.", file=sys.stderr)
+                continue
             result[book].append(dict(home=home, away=away, home_odds=hp, away_odds=ap,
                                      fair=no_vig(hp, ap), total=line, home_handicap=handicap,
-                                     tip=tip.isoformat(), observed=now.isoformat(), book=book))
+                                     provider_time=stamp(provider) if provider is not None else None,
+                                     tip=tip.isoformat(), observed=observed.isoformat(), book=book))
     if seen or any(tip > now for _, _, tip in scheduled):
         # The provider also returns [] on network errors. Never report an
         # unpriced scheduled slate as a verified day off.
@@ -124,13 +134,15 @@ def rest_days(day, teams):
     with sqlite3.connect(ODDS.as_uri() + "?mode=ro", uri=True) as con:
         table = select_odds_table(con, key)
         if table:
-            query = f"SELECT Date, Home, Away FROM {quote_identifier(table)} " \
-                    "WHERE Date < ? AND Points >= 120 AND Win_Margin != 0 ORDER BY Date"
-            for when, home, away in con.execute(query, (day.isoformat(),)):
-                last[canonical_team(home)] = last[canonical_team(away)] = datetime.fromisoformat(when).date()
+            query = f"SELECT Date, Home, Away, Points, Win_Margin FROM {quote_identifier(table)} " \
+                    "WHERE Date < ? AND Points BETWEEN 120 AND 400 AND Win_Margin != 0 ORDER BY Date"
+            for when, home, away, points, margin in con.execute(query, (day.isoformat(),)):
+                if valid_result(points, margin):
+                    last[canonical_team(home)] = last[canonical_team(away)] = datetime.fromisoformat(when).date()
     with sqlite3.connect(stats.DB_PATH.as_uri() + "?mode=ro", uri=True) as con:
         dates = set(builder.snapshot_dates(con))
-        recent = recent_games(con, day, dates, start)
+        recent = recent_games(con, day, dates, start,
+                              yesterday_gp={name: row["GP"] for name, row in teams.items()})
     return {name: min(recent.get(name, 7), (day - last[name]).days if name in last else 7)
             for name in teams}
 
@@ -139,6 +151,9 @@ def match_frame(rows, day, *, v2=None):
     if v2 is not None:
         return builder.verified_board(rows, day, v2)
     teams = prior_teams(day)
+    required = {"GP", "FGA", "FTA", "OREB", "TOV", "PLUS_MINUS", "W_PCT", "FGM", "FG3M", "MIN", "FG3A", "PTS"}
+    if any(not required.issubset(stats_row) for stats_row in teams.values()):
+        raise ValueError("Incomplete prior team statistics")
     rest = rest_days(day, teams)
     data = []
     for row in rows:
@@ -196,7 +211,7 @@ def predict_all(books, *, injuries=False, families=()):
     output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()),
                       injuries=injuries, families=families)
     ready = datetime.now(timezone.utc)
-    if any((ready - datetime.fromisoformat(row["observed"])).total_seconds() > 120 for row in output):
+    if any(not fresh_price(row, ready) for row in output):
         raise RuntimeError("Refresh took too long. Retry for current prices.")
     return {book: [row for row in output if row["book"] == book and datetime.fromisoformat(row["tip"]) > ready]
             for book in result}

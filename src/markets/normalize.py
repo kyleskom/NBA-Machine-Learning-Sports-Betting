@@ -4,9 +4,11 @@ from datetime import datetime, timezone
 import math
 import re
 
+from src.Utils.Data_Validation import valid_result
 from src.Utils.Expected_Value import no_vig
 from src.forecast.features import valid_total
 
+MAX_PRICE_AGE = 300
 # side, price field, line field. Preserve the signs of *both* spread lines.
 MARKETS = {
     "moneyline": (("home", "home_ml", None), ("away", "away_ml", None)),
@@ -41,7 +43,8 @@ def event_status(game):
     status = str(game.get("status", "")).strip().lower()
     scores = [_number(game.get(f"{side}_score")) for side in ("home", "away")]
     if re.fullmatch(r"final(?:[ /-]*[0-9]*ot)?|completed|finished", status):
-        if all(x and x.is_integer() and 0 < x < 300 for x in scores) and scores[0] != scores[1]:
+        if (all(x and x.is_integer() and 0 < x < 300 for x in scores)
+                and valid_result(sum(scores), scores[0] - scores[1])):
             return "final", int(scores[0]), int(scores[1])
         return "invalid_final", None, None
     if any(scores) or any(game.get(f"{side}_score") not in (None, "", 0, "0") for side in ("home", "away")):
@@ -56,11 +59,36 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
+def _book_field(mapping, book, default):
+    """Apply the same book identity to prices, suspension flags and clocks."""
+    matches = [value for key, value in _mapping(mapping).items()
+               if isinstance(key, str) and key.strip().lower() == book.strip().lower()]
+    if len(matches) > 1:
+        return "ambiguous"
+    return matches[0] if matches else default
+
+
+def provider_time(game, book):
+    provider = game.get("provider_time")
+    return _book_field(provider, book, None) if isinstance(provider, dict) else provider
+
+
+def fresh_price(row, now):
+    """Recheck both clocks at delivery or recording, after any model latency."""
+    observed = utc(row["observed"])
+    if not 0 <= (now - observed).total_seconds() <= 120:
+        return False
+    if row.get("provider_time") is None:
+        return True
+    provider = utc(row["provider_time"])
+    return provider <= observed and (now - provider).total_seconds() <= MAX_PRICE_AGE
+
+
 def _pair_status(game, book, market, pair):
     # sbrscrape omits unavailable sides. If explicit flags are supplied, a
     # priced but halted pair is still ineligible.
     flags = _mapping(game.get("market_status")).get(market, {})
-    if str(_mapping(flags).get(book, "open")).lower() != "open":
+    if str(_book_field(flags, book, "open")).lower() != "open":
         return "suspended"
     if book.strip().lower() == "consensus" or book.strip().lower().startswith("unknown"):
         return "unverified_book"
@@ -91,9 +119,7 @@ def quote_rows(game, received, event_status, tip):
             status = _pair_status(game, key, market, pair)
             if event_status != "scheduled" or received >= tip:
                 status = "closed"
-            provider = game.get("provider_time")
-            if isinstance(provider, dict):
-                provider = provider.get(key)
+            provider = provider_time(game, key)
             if provider is not None:
                 try:
                     provider = stamp(provider)
@@ -105,7 +131,7 @@ def quote_rows(game, received, event_status, tip):
                 yield book, market, "full_game", side, line, price, provider, status
 
 
-def forecast_prices(game, received, tip, max_age_seconds=300, *, include_spread=False):
+def forecast_prices(game, received, tip, max_age_seconds=MAX_PRICE_AGE, *, include_spread=False):
     """Screen scheduled games by the same market rules used for archived quotes."""
     prices, totals, spreads = {}, {}, {}
     for book, market, _, side, line, price, provider, status in quote_rows(

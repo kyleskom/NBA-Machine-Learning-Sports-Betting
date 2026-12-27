@@ -1,8 +1,34 @@
 import os
+import sqlite3
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from Flask import app as web
+
+
+class TestSharedForecast(unittest.TestCase):
+    def test_cli_and_web_agree_on_the_same_pregame_receipt(self):
+        from src.forecast import live
+
+        now = datetime(2026, 12, 25, 23, tzinfo=timezone.utc)
+        game = dict(date="2026-12-26T01:00Z", home_team="Minnesota Timberwolves",
+                    away_team="Oklahoma City Thunder", status="Scheduled",
+                    home_ml={"draftkings": -125}, away_ml={"draftkings": 110},
+                    total={"draftkings": 220.5})
+        # Exercise the shared model, team snapshots and template. Only the
+        # network response and clock are synthetic.
+        with patch.object(live, "datetime", wraps=datetime) as clock, \
+                patch.object(live, "scoreboard", return_value=[game]), \
+                patch.object(live.stats, "fetch_data", side_effect=AssertionError("Unexpected network call")):
+            clock.now.return_value = now
+            forecast, = live.predict_today("draftkings")
+            response = web.app.test_client().get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f"{forecast['home_probability']:.1%}", response.text)
+        self.assertIn(f"{forecast['over_probability']:.1%}", response.text)
+        self.assertIn(forecast["model"], response.text)
+        self.assertIn("PASS", response.text)
 
 
 GAME = {
@@ -57,6 +83,13 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(failed.status_code, 503)
         self.assertIn("Forecasts unavailable", failed.text)
         self.assertNotIn("private provider detail", failed.text)
+
+    def test_unavailable_local_database_returns_the_board_error_page(self):
+        self.predict.side_effect = sqlite3.OperationalError("private directory")
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Forecasts unavailable", response.text)
+        self.assertNotIn("private directory", response.text)
 
 
 class TestPlayerData(unittest.TestCase):

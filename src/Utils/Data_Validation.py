@@ -61,6 +61,13 @@ def canonical_team(value):
     return TEAM_ALIASES.get(name, name)
 
 
+def valid_result(points, margin):
+    """An NBA final must imply two positive integer scores and a winner."""
+    points, margin = number(points), number(margin)
+    return (120 <= points <= 400 and 0 < abs(margin) < points
+            and points.is_integer() and margin.is_integer() and (points + margin) % 2 == 0)
+
+
 def validate_games(frame, source, dataset=False):
     """Check all rows, including rows outside the date sample.
 

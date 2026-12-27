@@ -67,6 +67,35 @@ class TestForecast(unittest.TestCase):
             self.assertEqual(recent_games(con, date(2026, 12, 25), dates, date(2026, 10, 20)),
                              {"Boston Celtics": 2})
 
+    def test_rest_uses_downloaded_snapshot_and_skips_impossible_finals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "history.sqlite"
+            with sqlite3.connect(db) as con:
+                con.execute('CREATE TABLE "2026-12-23" AS SELECT "Boston Celtics" TEAM_NAME, 20 GP')
+                con.execute('CREATE TABLE "2026-27" AS SELECT "2026-12-24" Date, "Miami Heat" Home, '
+                            '"Orlando Magic" Away, 210 Points, 3 Win_Margin')
+            teams = {"Boston Celtics": {"GP": 21}, "Miami Heat": {"GP": 19}}
+            with patch.object(live.stats, "DB_PATH", db), patch.object(live, "ODDS", db):
+                rest = live.rest_days(date(2026, 12, 25), teams)
+            self.assertEqual(rest, {"Boston Celtics": 1, "Miami Heat": 7})
+
+    def test_reversed_schedule_and_conflicting_matchups_are_not_priced(self):
+        home, away = self.game["home_team"], self.game["away_team"]
+        tip = datetime.fromisoformat(self.game["date"])
+        with self.assertRaises(RuntimeError):
+            live.quotes([self.game], ["book"], self.now, [(away, home, tip)])
+        with self.assertRaises(ValueError):
+            live.quotes([self.game, dict(self.game, away_team="Miami Heat")], ["book"], self.now, [])
+
+    def test_price_cannot_expire_during_model_refresh(self):
+        quote = self.quotes(provider_time={"book": (self.now - timedelta(seconds=299)).isoformat()})
+        with patch.object(live, "datetime", wraps=datetime) as clock, \
+                patch.object(live, "board", return_value={"book": quote}), \
+                patch.object(live, "forecast", return_value=quote):
+            clock.now.side_effect = [self.now, self.now + timedelta(seconds=2)]
+            with self.assertRaises(RuntimeError):
+                live.predict_today("book")
+
     def test_manual_prompts_leave_stdout_for_json(self):
         stdout, stderr = StringIO(), StringIO()
         schedule = [(self.game["home_team"], self.game["away_team"], self.now + timedelta(hours=2))]
@@ -79,6 +108,23 @@ class TestForecast(unittest.TestCase):
             print(json.dumps(rows))
         self.assertEqual(json.loads(stdout.getvalue())["manual"][0]["total"], 220.5)
         self.assertIn("moneyline", stderr.getvalue())
+
+    def test_manual_entry_does_not_retimestamp_the_first_game(self):
+        schedule = [("Minnesota Timberwolves", "Oklahoma City Thunder", self.now + timedelta(hours=2)),
+                    ("Boston Celtics", "Miami Heat", self.now + timedelta(hours=3))]
+        later = self.now + timedelta(seconds=121)
+        with patch.object(live, "datetime", wraps=datetime) as clock, \
+                patch.object(live, "schedule", return_value=schedule), \
+                patch("sys.stdin", StringIO("-125\n110\n220.5\n-115\n105\n\n")), redirect_stderr(StringIO()):
+            clock.now.side_effect = [self.now, self.now, later, later, later]
+            rows = live.board(["manual"], self.now)["manual"]
+        self.assertEqual([row["home"] for row in rows], ["Boston Celtics"])
+        self.assertEqual(rows[0]["observed"], later.isoformat())
+
+    def test_incomplete_team_snapshot_fails_before_model_lookup(self):
+        with patch.object(live, "prior_teams", return_value={"Boston Celtics": {"GP": 20}}):
+            with self.assertRaisesRegex(ValueError, "Incomplete prior team statistics"):
+                live.match_frame(self.quotes(), self.now.date())
 
     def test_live_market_eligibility(self):
         for change in [dict(market_status={"moneyline": {"book": "suspended"}}),
@@ -143,10 +189,21 @@ class TestForecast(unittest.TestCase):
                        home_probability=.7, home_odds=140, away_odds=-155, paper_side="home")
             self.assertEqual(paper.record([row], path), 1)
             self.assertEqual(paper.record([dict(row, home_odds=250)], path), 0)
+            self.assertEqual(paper.record([dict(row, book=" TEST ", home_odds=250)], path), 0)
+            with self.assertRaises(ValueError):
+                paper.record([dict(row, provider_time=(now - timedelta(minutes=6)).isoformat())], path)
             with self.assertRaises(ValueError):
                 paper.record([dict(row, tip=now.isoformat())], path)
             with sqlite3.connect(odds) as con:
                 con.execute('CREATE TABLE "2026-27" AS SELECT ? Date, "A" Home, "B" Away, '
                             '210 Points, 10 Win_Margin', (tip.astimezone(EASTERN).date().isoformat(),))
-            for _ in range(2):
-                self.assertEqual(paper.settle(path, odds), (1, 1.4))
+            self.assertEqual(paper.settle(path, odds), (0, 0))
+            with patch.object(paper, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = tip + timedelta(hours=3)
+                with sqlite3.connect(odds) as con:
+                    con.execute('UPDATE "2026-27" SET Win_Margin=3')
+                self.assertEqual(paper.settle(path, odds), (0, 0))
+                with sqlite3.connect(odds) as con:
+                    con.execute('UPDATE "2026-27" SET Win_Margin=10')
+                for _ in range(2):
+                    self.assertEqual(paper.settle(path, odds), (1, 1.4))

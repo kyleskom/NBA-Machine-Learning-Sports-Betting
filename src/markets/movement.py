@@ -53,8 +53,8 @@ def movement(con, day, as_of, max_age_seconds=300):
                 continue
             anchor = earlier[0]
             # A cached or out-of-order provider update isn't a new observation.
-            start = anchor["provider_time"] or anchor["received_at"]
-            if (quote["provider_time"] or quote["received_at"]) <= start:
+            last_update = max(q["provider_time"] or q["received_at"] for q in earlier)
+            if (quote["provider_time"] or quote["received_at"]) <= last_update:
                 continue
             deltas[market].append(dict(book=quote["book"], first=anchor["received_at"],
                                        last=quote["received_at"], change=_value(quote) - _value(anchor)))

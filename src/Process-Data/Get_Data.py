@@ -56,7 +56,7 @@ def fetch_data(url, date_pointer, start_year, season_key):
                     and df.GP.eq(df.W + df.L).all()):
                 return df
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
-            print(f"Failed to read {date_pointer} on attempt {attempt}: {exc}")
+            print(f"Failed to read {date_pointer} on attempt {attempt}: {exc}", file=sys.stderr)
         if attempt < MAX_RETRIES:
             time.sleep(random.uniform(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
     return pd.DataFrame()

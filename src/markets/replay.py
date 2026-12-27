@@ -56,8 +56,11 @@ def replay(con, day, as_of, max_age_seconds=300):
             WHERE day=? AND received_at<=?
         ), revisions AS (
             SELECT e.*, r.day, r.received_at,
+                MAX(e.status IN ('started','final','invalid_final'))
+                    OVER (PARTITION BY game_id) AS seen_start,
                 ROW_NUMBER() OVER (PARTITION BY game_id
-                    ORDER BY (e.status='final') DESC, r.received_at DESC, r.id DESC) AS n
+                    ORDER BY (e.status='final' AND r.received_at>=e.scheduled_tip_utc) DESC,
+                             r.received_at DESC, r.id DESC) AS n
             FROM candidates JOIN events e USING(game_id) JOIN requests r ON r.id=e.request_id
             WHERE r.received_at<=?
         )
@@ -68,7 +71,12 @@ def replay(con, day, as_of, max_age_seconds=300):
         item = {key: event[key] for key in ("game_id", "home_id", "away_id", "scheduled_tip_utc",
                                              "status", "home_score", "away_score", "received_at")}
         item.update(home=team_name(item["home_id"]), away=team_name(item["away_id"]), quotes=[])
-        if event["status"] == "final":
+        # A pre-tip final cannot become usable just because the clock advances.
+        # Nor can a reset scoreboard reopen a game we already saw in progress.
+        if event["status"] == "final" and event["received_at"] < event["scheduled_tip_utc"]:
+            item.update(status="invalid_final", home_score=None, away_score=None)
+            reason = "invalid_final"
+        elif event["status"] == "final":
             reason = "final"
         elif latest["outcome"] == "provider_failure":
             reason = "provider_failure"
@@ -76,6 +84,8 @@ def replay(con, day, as_of, max_age_seconds=300):
             reason = "missing"
         elif event["status"] != "scheduled":
             reason = event["status"]
+        elif event["seen_start"]:
+            item["status"] = reason = "started"
         elif as_of >= utc(event["scheduled_tip_utc"]):
             reason = "at_or_after_tip"
         elif (as_of - utc(event["received_at"])).total_seconds() > max_age_seconds:

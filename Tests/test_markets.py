@@ -135,6 +135,30 @@ class TestMarkets(unittest.TestCase):
             self.capture(when, **changes)
             self.assertTrue(self.view(when)["reason"])
 
+    def test_book_alias_cannot_bypass_a_suspension_or_a_stale_clock(self):
+        self.capture(self.now, market_status={"moneyline": {" A ": "suspended"}},
+                     provider_time={"B": (self.now - timedelta(minutes=6)).isoformat(),
+                                    "c": self.now.isoformat(), "C": self.now.isoformat()})
+        self.assertEqual(self.view(self.now)["reason"], "no_moneyline")
+
+    def test_start_cannot_be_undone_by_a_later_scheduled_payload(self):
+        self.capture(self.now)
+        self.capture(self.now + timedelta(seconds=1), home_score=2)
+        later = self.now + timedelta(seconds=2)
+        self.capture(later)
+        self.assertEqual(self.view(later)["reason"], "started")
+        self.assertFalse(self.view(later)["quotes"])
+        self.assertTrue(self.view(self.now)["quotes"])
+
+    def test_premature_or_implausible_final_cannot_grade_a_forecast(self):
+        self.capture(self.now, status="Final", home_score=105, away_score=95)
+        self.assertEqual(self.view(self.tip)["reason"], "invalid_final")
+        later = self.tip + timedelta(hours=3)
+        self.capture(later, status="Final", home_score=2, away_score=1)
+        self.assertEqual(self.view(later)["reason"], "invalid_final")
+        self.capture(later + timedelta(seconds=1), status="Final", home_score=100, away_score=110)
+        self.assertEqual(self.view(later + timedelta(seconds=1))["away_score"], 110)
+
     def test_final_survives_newer_missing_or_pregame_snapshot(self):
         final = self.tip + timedelta(hours=3)
         self.capture(final, status="Final", home_score=111, away_score=100)

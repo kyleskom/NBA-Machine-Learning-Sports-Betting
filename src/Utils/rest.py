@@ -4,15 +4,16 @@ from datetime import timedelta
 from src.Utils.Data_Validation import canonical_team
 
 
-def recent_games(connection, day, dates, start):
+def recent_games(connection, day, dates, start, *, yesterday_gp=None):
     """Look only at daily snapshots strictly before day, within this season.
 
     Compare consecutive GP observations. In the playoffs regular-season GP is
     frozen, so the recorded final-game history remains the fallback.
     """
     latest = {}
-    previous = None
-    for offset in range(1, 9):
+    # Live forecasts may have fetched yesterday without writing it to SQLite.
+    previous = yesterday_gp
+    for offset in range(2 if previous is not None else 1, 9):
         when = day - timedelta(days=offset)
         if when < start or when.isoformat() not in dates:
             break
