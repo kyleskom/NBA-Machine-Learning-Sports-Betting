@@ -1,0 +1,8 @@
+# Preserve the exact reviewed bytes when Git would otherwise convert line endings.
+Data/**/*.csv -text
+Data/**/*.json -text
+Models/**/*.json -text
+docs/*-study/*.csv -text
+docs/*-study/*.json -text
+src/Utils/legacy_models.json -text
+requirements*.txt -text
