@@ -100,6 +100,16 @@
       "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "restricted"},
       "notes": "Free access requires monthly deeplink traffic targets. A private simulation cannot assume eligibility."
     },
+    "espn_scoreboard": {
+      "name": "ESPN NBA scoreboard with DraftKings pregame prices",
+      "access": "unverified",
+      "evidence": [
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+        "src/DataProviders/EspnOddsProvider.py"
+      ],
+      "uses": {"archive": "unverified", "train": "unverified", "paper": "unverified", "redistribute": "unverified"},
+      "notes": "On-demand forecast display only. A response timestamp cannot establish when DraftKings changed a price or whether that price is available in New York. No rights to retain or reuse the feed have been verified."
+    },
     "sbr": {
       "name": "Sportsbook Review automated scoreboard and price history",
       "access": "restricted",

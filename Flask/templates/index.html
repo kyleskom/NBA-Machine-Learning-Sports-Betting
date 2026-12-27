@@ -101,6 +101,9 @@
                                 {% else %}
                                     <div class="player-meta">Totals unavailable</div>
                                 {% endif %}
+                                {% if game.source %}
+                                    <small class="player-meta">Via {{ 'ESPN' if game.source == 'espn' else game.source }}</small>
+                                {% endif %}
                                 <small class="player-meta">Model &middot; {{ game.model }}</small>
                             {% else %}
                                 <div class="empty-book">{{ 'Book unavailable' if book in failures else 'No quote for this matchup' }}</div>

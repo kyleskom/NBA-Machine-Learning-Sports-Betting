@@ -19,7 +19,8 @@ class TestSharedForecast(unittest.TestCase):
         # Exercise the shared model, team snapshots and template. Only the
         # network response and clock are synthetic.
         with patch.object(live, "datetime", wraps=datetime) as clock, \
-                patch.object(live, "scoreboard", return_value=[game]), \
+                patch.object(live.EspnOddsProvider, "scoreboard", return_value=[dict(game, source="espn")]), \
+                patch.object(live, "scoreboard", return_value=[]), \
                 patch.object(live.stats, "fetch_data", side_effect=AssertionError("Unexpected network call")):
             clock.now.return_value = now
             forecast, = live.predict_today("draftkings")
@@ -28,6 +29,7 @@ class TestSharedForecast(unittest.TestCase):
         self.assertIn(f"{forecast['home_probability']:.1%}", response.text)
         self.assertIn(f"{forecast['over_probability']:.1%}", response.text)
         self.assertIn(forecast["model"], response.text)
+        self.assertIn("Via ESPN", response.text)
         self.assertIn("PASS", response.text)
 
 

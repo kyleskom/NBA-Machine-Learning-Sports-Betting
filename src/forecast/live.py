@@ -7,6 +7,7 @@ import sys
 
 import pandas as pd
 
+from src.DataProviders import EspnOddsProvider
 from src.DataProviders.SbrOddsProvider import scoreboard
 from src.Utils.Data_Validation import canonical_team, select_odds_table, quote_identifier, valid_result
 from src.Utils.Dictionaries import team_index_current
@@ -46,30 +47,61 @@ def _prompt(label):
     return input()
 
 
-def board(books, now):
-    day = now.astimezone(EASTERN).date()
-    _, _, season = season_for(day)
-    scheduled = schedule(day, season["start_year"])
-    if books == ["manual"]:
-        games = []
-        for home, away, tip in scheduled:
-            if tip > datetime.now(timezone.utc) and home in team_index_current and away in team_index_current:
-                home_price = _prompt(f"{home} moneyline: ")
-                games.append(dict(home_team=home, away_team=away, date=tip.isoformat(), status="scheduled",
-                                  entered_at=datetime.now(timezone.utc), home_ml={"manual": home_price},
-                                  away_ml={"manual": _prompt(f"{away} moneyline: ")},
-                                  total={"manual": _prompt("Total (blank if unavailable): ")}))
-    else:
-        games = scoreboard(day)
+def _received(day):
     observed = datetime.now(timezone.utc)
     if observed.astimezone(EASTERN).date() != day:
         raise RuntimeError("Slate date changed during refresh. Retry.")
-    return quotes(games, books, observed, scheduled)
+    return observed
+
+
+def _automatic_board(books, day, scheduled, recording):
+    # ESPN identifies the book explicitly. Keep one whole source per book,
+    # with a separate receipt clock for each board. No cross-feed line pairing.
+    result = {}
+    errors = []
+    remaining = books
+    dk = [book for book in books if book.strip().lower() == EspnOddsProvider.BOOK]
+    if dk and not recording:
+        try:
+            games = EspnOddsProvider.scoreboard(day, scheduled)
+            # Fall back on a transport failure, never to override a rejected
+            # or suspended market on a successfully retrieved board.
+            remaining = [book for book in books if book not in dk]
+            result.update(quotes(games, dk, _received(day), scheduled))
+        except (ValueError, RuntimeError, OSError) as exc:
+            errors.append(f"ESPN: {exc}")
+    if remaining:
+        try:
+            result.update(quotes(scoreboard(day), remaining, _received(day), scheduled))
+        except (ValueError, RuntimeError, OSError) as exc:
+            errors.append(f"SBR: {exc}")
+    if not result:
+        if not dk and not recording:
+            errors.append("For DraftKings prices via ESPN, use -odds=draftkings.")
+        raise RuntimeError(" ".join(errors) or "No usable pregame prices.")
+    return result
+
+
+def board(books, now, *, recording=False):
+    day = now.astimezone(EASTERN).date()
+    _, _, season = season_for(day)
+    scheduled = schedule(day, season["start_year"])
+    if books != ["manual"]:
+        return _automatic_board(books, day, scheduled, recording)
+    games = []
+    for home, away, tip in scheduled:
+        if tip > datetime.now(timezone.utc) and home in team_index_current and away in team_index_current:
+            home_price = _prompt(f"{home} moneyline: ")
+            games.append(dict(home_team=home, away_team=away, date=tip.isoformat(), status="scheduled",
+                              entered_at=datetime.now(timezone.utc), home_ml={"manual": home_price},
+                              away_ml={"manual": _prompt(f"{away} moneyline: ")},
+                              total={"manual": _prompt("Total (blank if unavailable): ")}))
+    return quotes(games, books, _received(day), scheduled)
 
 
 def quotes(games, books, now, scheduled):
     result = {book: [] for book in books}
-    fixtures = {(home, away) for home, away, _ in scheduled}
+    fixtures = set(scheduled)
     seen = set()
     for game in games:
         try:
@@ -81,7 +113,7 @@ def quotes(games, books, now, scheduled):
                 or home == away or home not in team_index_current or away not in team_index_current
                 or event_status(game)[0] != "scheduled"):
             continue
-        if (away, home) in fixtures:
+        if fixtures and (home, away, tip) not in fixtures:
             continue
         if home in seen or away in seen:
             raise ValueError("Conflicting sportsbook games")
@@ -98,6 +130,8 @@ def quotes(games, books, now, scheduled):
                 print(f"Skipped expired manual prices for {away} at {home}.", file=sys.stderr)
                 continue
             result[book].append(dict(home=home, away=away, home_odds=hp, away_odds=ap,
+                                     source="manual" if key == "manual" else game.get("source", "sbrscrape"),
+                                     event_id=game.get("game_id"),
                                      fair=no_vig(hp, ap), total=line, home_handicap=handicap,
                                      provider_time=stamp(provider) if provider is not None else None,
                                      tip=tip.isoformat(), observed=observed.isoformat(), book=book))
@@ -202,20 +236,20 @@ def forecast(rows, day, bundle, *, injuries=False, families=(), v2=None):
     return output
 
 
-def predict_all(books, *, injuries=False, families=()):
+def predict_all(books, *, injuries=False, families=(), recording=False):
     now = datetime.now(timezone.utc)
-    result = board(books, now)
+    result = board(books, now, recording=recording)
     all_rows = [row for rows in result.values() for row in rows]
     if not all_rows:
         return result
     output = forecast(all_rows, now.astimezone(EASTERN).date(), json.loads(BUNDLE.read_text()),
                       injuries=injuries, families=families)
-    ready = datetime.now(timezone.utc)
+    ready = _received(now.astimezone(EASTERN).date())
     if any(not fresh_price(row, ready) for row in output):
         raise RuntimeError("Refresh took too long. Retry for current prices.")
     return {book: [row for row in output if row["book"] == book and datetime.fromisoformat(row["tip"]) > ready]
             for book in result}
 
 
-def predict_today(sportsbook, *, injuries=False, families=()):
-    return predict_all([sportsbook], injuries=injuries, families=families)[sportsbook]
+def predict_today(sportsbook, *, injuries=False, families=(), recording=False):
+    return predict_all([sportsbook], injuries=injuries, families=families, recording=recording)[sportsbook]

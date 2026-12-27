@@ -72,7 +72,7 @@ For Phase 2, reconcile finals and rest in a new dataset version, document exclus
 
 ## Free data only
 
-The [source register](data-sources.json) records 33 feeds, artifacts and input groups, with evidence links and separate decisions for archiving, training, private paper use and raw redistribution. Reviewed December 27, 2026. Recheck the linked terms and free plan limits before activating a provider. No provider has been enabled by this change.
+The [source register](data-sources.json) covers feeds, artifacts and input groups, with evidence links and separate decisions for archiving, training, private paper use and raw redistribution. Reviewed December 27, 2026. Recheck the linked terms and free plan limits before activating a provider. The on-demand ESPN display remains outside these four uses.
 
 ```bash
 python -m src.forecast.permissions archive propline the_odds_api sharpapi

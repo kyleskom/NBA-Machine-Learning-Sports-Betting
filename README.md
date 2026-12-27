@@ -16,7 +16,7 @@ Run from the repository root using Python 3.11.
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-forecast.txt
-python main.py -odds=fanduel
+python main.py -odds=draftkings
 python main.py -odds=draftkings --json
 python main.py                       # manually enter prices for upcoming games
 python -m flask --app Flask.app run
@@ -24,7 +24,9 @@ python -m flask --app Flask.app run
 
 The local Flask server is for development. Deploy `Flask.app:app` with a production WSGI server behind an authenticated, rate-limited proxy. Optional player details use a server-side `RAPIDAPI_KEY`. Rotate the previously committed key before enabling that service. The default models use team and market inputs. The [optional injury forecast](#optional-injury-forecast) also uses official NBA reports.
 
-Standard forecast coverage depends on the built-in SBR scraper. A game day uses Eastern time, even when tipoff is the next UTC day. The automatic path checks status, tipoff and both moneylines. An unpriced scheduled slate fails without prompting in automated jobs. Manual entry uses the season's UTC schedule CSV. Check for postponed games and changed start times first. Provider times and prices can lag.
+For on-demand DraftKings forecasts, the CLI and Flask board read the [ESPN NBA scoreboard](https://www.espn.com/nba/scoreboard). No key is required. Each game needs both current DraftKings moneylines, a scheduled pregame status and an exact match to the season CSV for teams and tipoff. The game day uses Eastern time, even when tipoff is the next UTC day. Opening prices never fill a missing side. JSON includes the source, event ID and receipt time. ESPN does not verify the book's update time or availability in New York.
+
+Other books still use SBR. If the ESPN request fails, DraftKings can also use SBR. An unavailable or suspended line on a retrieved ESPN board stays unavailable. The CLI never substitutes a different book or prompts for input on an automatic refresh. Manual entry uses the UTC schedule CSV. Check for postponements and changed start times first.
 
 The default forecast checks price freshness again after inference. A provider timestamp must be no later than receipt and at most five minutes old. Without that timestamp the upstream age is unknown. A local observation expires after two minutes. For manual entry, that clock starts separately for each game when you enter its first moneyline. Prompts and retry messages go to stderr so `python main.py --json | python -m json.tool` works in a terminal.
 
@@ -46,6 +48,8 @@ The moneyline model uses regularized logistic regression with market log odds as
 We choose the model and penalty using pooled log loss on expanding validation seasons starting in 2022, 2023 and 2024. Each following October starts a new evaluation block fitted on earlier dates only. Historical lines lack verified quote times. These are retrospective comparisons on development data, including a previously reviewed 2025–26 season. Actual execution, slippage, lineup availability and attainable returns remain unverified.
 
 ## Capture and settle paper observations
+
+Automatic `--record` still uses SBR. The on-demand ESPN display is separate from the paper ledger, historical collection, training and the private NY board.
 
 ```bash
 python main.py -odds=fanduel --record

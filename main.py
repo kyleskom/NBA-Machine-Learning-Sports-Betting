@@ -40,7 +40,7 @@ def main(args):
         legacy(args)
         return
     families = [name for name, enabled in (("xgb", args.xgb), ("neural", args.nn)) if enabled or args.A]
-    rows = live.predict_today(args.odds, injuries=args.injuries, families=families)
+    rows = live.predict_today(args.odds, injuries=args.injuries, families=families, recording=args.record)
     if args.record:
         print(f"New paper observations: {paper.record(rows)}")
     if args.json:
@@ -51,7 +51,8 @@ def main(args):
         print("No upcoming games.")
     for row in rows:
         p = row["home_probability"]
-        print(f"{row['away']} @ {row['home']}  |  {args.odds}  |  {row['model']}")
+        source = "DraftKings via ESPN" if row["source"] == "espn" else args.odds
+        print(f"{row['away']} @ {row['home']}  |  {source}  |  {row['model']}")
         if args.injuries:
             if row["injury_status"] == "applied":
                 print(f"  NBA report {row['injury_published']} · {row['injury_players_matched']} rotation players matched")
