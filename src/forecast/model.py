@@ -39,7 +39,10 @@ def fit_ridge(x, y, baseline, penalty):
         gradient = design.T @ (expit(logits) - y)
         return loss + penalty * weights @ weights / 2, gradient + penalty * weights
 
-    result = minimize(objective, np.zeros(design.shape[1]), jac=True, method="L-BFGS-B")
+    # A matched v2 validation fold needs more than 20 line-search steps near
+    # its minimum. Keep the original convergence criteria and reject failures.
+    result = minimize(objective, np.zeros(design.shape[1]), jac=True, method="L-BFGS-B",
+                      options={"maxls": 60})
     if not result.success:
         raise ValueError(result.message)
     return dict(mean=mean.tolist(), scale=scale.tolist(), weights=result.x.tolist())

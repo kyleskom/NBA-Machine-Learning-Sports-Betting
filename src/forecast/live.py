@@ -135,7 +135,9 @@ def rest_days(day, teams):
             for name in teams}
 
 
-def match_frame(rows, day):
+def match_frame(rows, day, *, v2=None):
+    if v2 is not None:
+        return builder.verified_board(rows, day, v2)
     teams = prior_teams(day)
     rest = rest_days(day, teams)
     data = []
@@ -152,19 +154,31 @@ def match_frame(rows, day):
     return pd.DataFrame(data)
 
 
-def forecast(rows, day, bundle, *, injuries=False, families=()):
-    if (bundle["version"] != 1 or bundle["through"] >= day.isoformat()
+def forecast(rows, day, bundle, *, injuries=False, families=(), v2=None):
+    if (bundle["version"] != (2 if v2 is not None else 1) or bundle["through"] >= day.isoformat()
             or bundle["moneyline"]["name"] not in ("calibration", "moneyline")
             or bundle["totals"]["name"] not in ("intercept", "total")):
         raise ValueError("Incompatible forecast or training cutoff")
-    frame = match_frame(rows, day)
+    if v2 is not None:
+        if injuries or families:
+            raise ValueError("Cannot apply v1 auxiliary models to v2 features")
+        if v2.observed is None or v2.observed.utcoffset() is None:
+            raise ValueError("A v2 forecast needs a receipt-timed calendar")
+        for row in rows:
+            receipt = datetime.fromisoformat(row.get("observed", ""))
+            tip = datetime.fromisoformat(row.get("tip", ""))
+            if (receipt.utcoffset() is None or tip.utcoffset() is None
+                    or receipt != v2.observed or receipt >= tip or tip.astimezone(EASTERN).date() != day
+                    or row["fair"] != no_vig(row["home_odds"], row["away_odds"])):
+                raise ValueError("Inconsistent v2 price, tip or receipt cutoff")
+    frame = match_frame(rows, day, v2=v2)
     # Moneyline does not consume the total. Build totals only for posted lines.
     valid = frame.OU.notna()
     x = build(frame, totals=None)
     ml = predict(x, bundle["moneyline"])
     totals = dict(zip(frame.index[valid], predict(x[valid], bundle["totals"]))) if valid.any() else {}
     output = [dict(row, home_probability=float(p), over_probability=totals.get(i),
-                 model="v1-" + bundle["data_sha256"][:12], decision="PASS",
+                 model=f"v{bundle['version']}-" + bundle["data_sha256"][:12], decision="PASS",
                  paper_side=signal(p, row["home_odds"], row["away_odds"]))
             for i, (row, p) in enumerate(zip(rows, ml, strict=True))]
     if injuries or families:

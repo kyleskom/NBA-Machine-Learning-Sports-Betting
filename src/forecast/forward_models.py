@@ -35,6 +35,8 @@ def train(directory):
 
 
 def predict(directory, spec, features, fair):
+    if features.attrs.get("feature_version", 1) != spec.get("feature_version", 1):
+        raise ValueError("Incompatible forward feature version")
     if list(features) != spec["columns"] or not features.index.equals(fair.index):
         raise ValueError("Incompatible prospective features")
     x, offset = features.to_numpy(float), fair.to_numpy(float)
@@ -49,16 +51,23 @@ def predict(directory, spec, features, fair):
     return pd.DataFrame(predictions, index=features.index)
 
 
-def inputs(games, day, path, observed):
+def inputs(games, day, path, observed, *, v2=None):
     """Use one price per game for all four forecasts. Exclude stale player histories."""
+    if v2 is not None and (observed is None or v2.observed != observed):
+        raise ValueError("Require a matching v2 receipt cutoff")
     extra, audit, _, _ = availability.build_reports(games, games, path, path, observed=observed)
     if extra.empty:
         return extra, audit
     board = [dict(home=row.Home, away=row.Away, fair=row.fair, total=None) for row in games.itertuples()]
-    frame = live.match_frame(board, day).set_axis(games.index)
+    frame = live.match_frame(board, day, v2=v2).set_axis(games.index)
     for side in ("home", "away"):
         gap = audit[side + "_gap"].set_axis(frame.index)
         col = "Days-Rest-" + side.title()
+        if v2 is not None:
+            last = pd.to_datetime(frame[side.title() + "Previous"])
+            actual = (pd.Timestamp(day) - last).dt.days
+            audit.loc[gap.ne(actual).to_numpy(), "status"] = "unverified player history"
+            continue
         audit.loc[(gap > frame[col]).to_numpy(), "status"] = "stale player history"
         # Verified player logs can be newer than the local odds and GP snapshots.
         frame[col] = frame[col].where(gap.isna() | (gap > frame[col]), gap)
@@ -75,4 +84,7 @@ def inputs(games, day, path, observed):
     ], axis=1)
     missing = x.index[(x.lineup_covered != 1) | (x.rot_covered != 1)]
     audit.loc[games.index.isin(missing), "status"] = "missing lineup history"
-    return closing_study.adjusted(x.drop(index=missing)), audit
+    result = closing_study.adjusted(x.drop(index=missing))
+    if v2 is not None:
+        result.attrs["feature_version"] = 2
+    return result, audit

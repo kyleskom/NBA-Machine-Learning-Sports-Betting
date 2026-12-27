@@ -75,6 +75,30 @@ def build_game_features(teams, home_team, away_team):
     return {**teams[home], **{f"{key}.1": value for key, value in teams[away].items()}}
 
 
+def verified_board(rows, day, evidence):
+    """Build v2 pregame rows with the same prior-day inputs as the historical audit."""
+    from src.Players.identity import team_name
+
+    snapshot = (day - timedelta(days=1)).isoformat()
+    with closing(sqlite3.connect(evidence.team_db.as_uri() + "?mode=ro", uri=True)) as db:
+        if snapshot not in snapshot_dates(db):
+            raise ValueError(f"No prior team snapshot for {snapshot}")
+        teams = fetch_team_table(db, snapshot)
+    records = []
+    for row in rows:
+        home, away = team_name(row["home"]), team_name(row["away"])
+        stats = build_game_features(teams, home, away)
+        if stats is None:
+            raise ValueError(f"Missing prior statistics for {away} at {home}")
+        records.append(dict(stats, Home=home, Away=away, Date=day.isoformat(),
+                            SnapshotDate=snapshot, fair=row["fair"], OU=row.get("total")))
+    frame = pd.DataFrame(records).drop(columns=["TEAM_NAME", "TEAM_NAME.1"])
+    ready, audit = evidence.prepare(frame, labels=False)
+    if len(ready) != len(frame):
+        raise ValueError(f"Unverified pregame evidence: {audit.status.value_counts().to_dict()}")
+    return ready
+
+
 def season_games(odds_con, teams_con, dates, season_key, config):
     odds_table = select_odds_table(odds_con, season_key)
     if not odds_table:
