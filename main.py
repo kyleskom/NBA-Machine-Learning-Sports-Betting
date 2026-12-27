@@ -75,7 +75,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("-odds", "--odds", default="manual", help="Sportsbook key or manual")
+    parser.add_argument("-odds", "--odds", default="manual", type=str.lower, help="Sportsbook key or manual")
     parser.add_argument("--injuries", action="store_true", help="Use the experimental NBA report model when covered")
     parser.add_argument("-xgb", action="store_true", help="XGBoost, optionally with --injuries")
     parser.add_argument("-nn", action="store_true", help="Neural network, optionally with --injuries")

@@ -110,6 +110,7 @@ venv.bak/
 Data/Backtests/
 Data/paper*.sqlite*
 Data/market_observations.sqlite*
+Data/ny_prices.sqlite*
 Data/market_observations.lock
 Data/player_observations.sqlite*
 Data/PlayerData.sqlite*

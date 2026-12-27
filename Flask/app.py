@@ -4,10 +4,11 @@ from datetime import datetime
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 from zoneinfo import ZoneInfo
 
-from flask import Flask, jsonify, render_template
+from flask import Flask, abort, jsonify, render_template, request
 import requests
 
 # Also support launching from inside Flask/ with "flask run".
@@ -18,7 +19,7 @@ from src.Utils.Expected_Value import expected_value
 
 app = Flask(__name__)
 EASTERN = ZoneInfo("America/New_York")
-BOOKS = {"fanduel": "FanDuel", "draftkings": "DraftKings", "betmgm": "BetMGM"}
+BOOKS = {"draftkings": "DraftKings", "fanduel": "FanDuel", "betmgm": "BetMGM"}
 RAPIDAPI_HOST = "tank01-fantasy-stats.p.rapidapi.com"
 
 
@@ -74,6 +75,37 @@ def index():
         rosters_enabled=bool(os.environ.get("RAPIDAPI_KEY")),
     )
     return html, 503 if len(failures) == len(BOOKS) else 200
+
+
+def ny_board(day, now):
+    from src.markets.ny_capture import local_board
+    return local_board(day, now)
+
+
+@app.get("/ny")
+def ny():
+    """Private, read-only view. A refresh must never trigger provider traffic."""
+    if (request.remote_addr not in ("127.0.0.1", "::1")
+            or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", request.host)
+            or "Forwarded" in request.headers or "X-Forwarded-For" in request.headers):
+        abort(403)
+    from src.markets.ny_books import BOOKS as ny_books
+    from src.markets.normalize import utc
+
+    now = datetime.now(EASTERN)
+    status = 200
+    try:
+        board = ny_board(now.date(), now)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        app.logger.warning("Local NY quotes unavailable (%s)", type(exc).__name__)
+        board = dict(day=now.date().isoformat(), as_of=now.isoformat(), games=[],
+                     issues=["The local price archive is unavailable."])
+        status = 503
+
+    def eastern(value):
+        return utc(value).astimezone(EASTERN).strftime("%I:%M %p %Z").lstrip("0")
+
+    return render_template("ny.html", board=board, books=ny_books, eastern=eastern), status
 
 
 class RosterUnavailable(Exception):
