@@ -153,6 +153,19 @@ class Adapters(unittest.TestCase):
         data[0]["bookmakers"] = [dict(book, key="fanatics"), dict(book, key="williamhill_us")]
         self.assertFalse(feeds.parse("the_odds_api", data)[0]["quotes"])
 
+    def test_explicitly_incompatible_contracts_never_become_full_game_moneylines(self):
+        for level, fields in [("book", {"product": "exchange"}), ("market", {"line_type": "alternate"}),
+                              ("market", {"rules": {"overtime": False}}), ("market", {"team": "NYK"}),
+                              ("leg", {"overtime": False}), ("leg", {"period": "first_half"})]:
+            with self.subTest(level=level, fields=fields):
+                data = deepcopy(PROPLINE)
+                book = data[0]["bookmakers"][0]
+                market = book["markets"][0]
+                book["markets"].append(deepcopy(market))
+                {"book": book, "market": market, "leg": market["outcomes"][0]}[level].update(fields)
+                game, = feeds.parse("propline", data)
+                self.assertEqual(len(game["quotes"]), 0 if level == "book" else 1)
+
     def test_invalid_payloads(self):
         for invalid in ({}, [None], PROPLINE * 2, [dict(PROPLINE[0], sport_key="baseball_mlb")],
                         [dict(PROPLINE[0], home_team_id="nba:1610612752")],

@@ -18,7 +18,7 @@ from src.Players.identity import team_id
 from src.forecast import permissions
 from .free_budget import LIMITS, MAX_BYTES
 from .normalize import stamp
-from .ny_books import canonical_book
+from .ny_books import canonical_book, compatible_rules
 
 PROVIDERS = ("propline", "the_odds_api")
 ENV_KEYS = {"propline": "PROPLINE_API_KEY", "the_odds_api": "THE_ODDS_API_KEY"}
@@ -94,6 +94,17 @@ def _region(provider, key, rows):
                 if value not in ("US", "US2", "NY", "US-NY", "NEW YORK"):
                     return value
     return default
+
+
+def _moneyline(event, book, market):
+    """Exclude conflicting contracts before grouping the full-game prices by book."""
+    if (market["key"] != "h2h" or market.get("period") is not None or
+            market.get("team") is not None or market.get("line_type") not in (None, "main")):
+        return False
+    if any(leg.get("period") is not None for leg in market["outcomes"]):
+        return False
+    return all(row.get("product", "sportsbook") == "sportsbook" and compatible_rules(row)
+               for row in (event, book, market, *market["outcomes"]))
 
 
 def _quote(provider, event, book, market, sides):
@@ -183,7 +194,7 @@ def _game(provider, event):
         if book["key"] not in BOOKS[provider]:
             continue
         for market in book["markets"]:
-            if market["key"] == "h2h" and market.get("period") is None:
+            if _moneyline(event, book, market):
                 quotes.append(_quote(provider, event, book, market, sides))
     return dict(event_id=event["id"], home=home, away=away, tip=_time(event, "commence_time"),
                 quotes=quotes, status=status, provider_status=event.get("status"),
@@ -224,7 +235,7 @@ def _body(response, metadata):
     return raw
 
 
-def _free_tier(provider, headers):
+def free_tier(provider, headers):
     """Require affirmative, consistent free-tier quota evidence on every success."""
     def count(name):
         value = headers.get(name, "")
@@ -281,7 +292,7 @@ def fetch(provider, *, reservation, opt_in=False, http_get=None, clock=None):
                 error = "Invalid or oversized free board response"
                 if status != 200:
                     error = f"Free board HTTP {status}"
-                elif not _free_tier(provider, headers):
+                elif not free_tier(provider, headers):
                     error, stop = "Cannot verify free account tier", True
                 body = _body(response, metadata)
                 received = stamp(clock())

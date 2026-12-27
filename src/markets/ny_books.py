@@ -27,6 +27,13 @@ def canonical_book(raw):
     return _ALIASES.get(name)
 
 
+def compatible_rules(row):
+    """Missing rules are unverified. Explicitly different terms rule out a comparison."""
+    rules = row.get("rules")
+    return (row.get("overtime", True) is True and
+            (rules is None or (rules == MONEYLINE_RULES and rules["overtime"] is True)))
+
+
 def _freshness(quote, game, board, now):
     """Price changes need not be recent. Require a provider update or confirmation."""
     now, requested, received, tip = map(utc, (now, board.get("requested_at"),
@@ -83,15 +90,15 @@ def assess(quote, game, board, *, now, max_age_seconds=120, accessible=(), reche
     if quote.get("market") != "moneyline" or quote.get("period") != "full_game":
         return verdict("wrong_market")
     rules = quote.get("rules")
-    if (quote.get("overtime", True) is not True or
-            rules is not None and (rules != MONEYLINE_RULES or rules["overtime"] is not True)):
+    if not compatible_rules(quote):
         return verdict("rules_mismatch")
     try:
         if not str(game.get("event_id") or "").strip() or team_id(game.get("home")) == team_id(game.get("away")):
             return verdict("invalid_event")
     except ValueError:
         return verdict("invalid_event")
-    if (any(game.get(k) not in ("scheduled", "pregame", None) for k in ("status", "provider_status")) or
+    if (game.get("completed") or
+            any(game.get(k) not in ("scheduled", "pregame", None) for k in ("status", "provider_status")) or
             any(game.get(s + "_score") not in (None, 0, "0") for s in ("home", "away"))):
         return verdict("not_pregame")
     if any(quote.get(k) not in ("open", None) for k in ("status", "provider_status")):

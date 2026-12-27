@@ -72,7 +72,7 @@ class NYBookTests(unittest.TestCase):
                 self.assertEqual(self.check(**changes)["status"], "rejected")
 
     def test_no_post_tip_live_unknown_teams_failed_or_delayed_boards(self):
-        for edits in [dict(tip=self.ago(0)), dict(status="final"), dict(status="live"),
+        for edits in [dict(tip=self.ago(0)), dict(status="final"), dict(status="live"), dict(completed=True),
                       dict(provider_status="postponed"), dict(home_score=12), dict(home="NYK"), dict(away="TBD")]:
             self.assertEqual(self.check(game=dict(self.game, **edits))["status"], "rejected")
         for edits in [dict(provider="sharpapi"), dict(historical=True), dict(http_status=429),

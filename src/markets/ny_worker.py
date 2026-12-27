@@ -36,21 +36,29 @@ def purpose(provider, now, tips, mixed):
 
 
 def _counter(headers, *names):
+    values = []
     for name in names:
         value = str(headers.get(name, ""))
         if re.fullmatch(r"[0-9]{1,8}(?:\.0+)?", value):
-            return int(value.split(".")[0])
-    return None
+            values.append(int(value.split(".")[0]))
+    return min(values, default=None)
 
 
 def _settle(db, rid, response):
     headers = response.get("headers", {})
-    left = _counter(headers, "x-requests-remaining", "x-daily-remaining",
-                    "ratelimit-remaining", "x-ratelimit-remaining")
-    if response.get("http_status") == 429:
+    provider, status = response["provider"], response.get("http_status")
+    credits = None
+    if provider == "propline":
+        left = _counter(headers, "x-daily-remaining", "ratelimit-remaining", "x-ratelimit-remaining")
+    else:
+        left = _counter(headers, "x-requests-remaining")
+        credits = _counter(headers, "x-requests-last")
+        # Never refund an attempt on the strength of a failed or unverified reply.
+        if credits == 0 and (status != 200 or response.get("error") or not feeds.free_tier(provider, headers)):
+            credits = None
+    if status == 429:
         left = 0
-    budget.reconcile(db, rid, size=response.get("bytes_received"),
-                     credits=_counter(headers, "x-requests-last"), remaining=left)
+    budget.reconcile(db, rid, size=response.get("bytes_received"), credits=credits, remaining=left)
 
 
 def poll(db, provider, kind, now, *, access, fetch, clock):

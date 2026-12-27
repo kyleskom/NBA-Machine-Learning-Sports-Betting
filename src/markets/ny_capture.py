@@ -1,7 +1,7 @@
 """Local-only NBA board receipts, independent rechecks and time-bounded NY replay."""
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 import json
 import math
@@ -140,7 +140,8 @@ def _evidence(quote, game, board, prior):
         if elapsed <= MAX_AGE and not moved_back:
             if (source - utc(anchor["displayed"])).total_seconds() < DELAY:
                 if prices == anchor["prices"]:
-                    return dict(result, anchor=anchor)
+                    # A repeated delivery neither creates nor revokes a fresh confirmation.
+                    return dict(result, anchor=anchor, rechecked=prior["rechecked"])
             else:
                 # Finalize the FIRST qualifying recheck, even for a worse price.
                 result["check"] = dict(anchor, received=stamp(now), confirmed=stamp(source),
@@ -406,19 +407,25 @@ def coverage(db, day, as_of):
 
 def window(db, day, as_of):
     """The same schedule denominator as the pilot, using only this collector's ledger."""
-    calendar = store.calendar(day) or {}
+    calendar = dict(store.calendar(day) or {})
+    if db is not None:
+        # A CSV refresh must not drop an already frozen slate or add games to an empty one.
+        end = date(day.year + int(day.month >= 7), 7, 1)
+        for key, events in db.execute("SELECT day,fixtures FROM slates WHERE day>=? AND day<?",
+                                      (str(day), str(end))):
+            calendar[date.fromisoformat(key)] = json.loads(events)
     days = sorted(d for d, games in calendar.items() if games and d >= day)[:LENGTH]
     if len(days) != LENGTH:
         raise ValueError(f"Need {LENGTH} scheduled slates remaining in this season")
     counts, books, reasons, overlap = Counter(), Counter(), Counter(), Counter()
     slates = []
-    for date in days:
-        report = coverage(db, date, as_of)
+    for slate_day in days:
+        report = coverage(db, slate_day, as_of)
         counts.update(report["counts"])
         books.update(report["books"])
         reasons.update(report["reasons"])
         overlap.update(report["us_overlap"])
-        slates.append(dict(day=str(date), **report["counts"]))
+        slates.append(dict(day=str(slate_day), **report["counts"]))
     required = math.ceil(COVERAGE_TARGET * counts["scheduled"])
     return dict(as_of=stamp(as_of), slates=slates, counts=dict(counts), books=dict(books),
                 reasons=dict(reasons), us_overlap=dict(overlap), required=required,

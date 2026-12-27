@@ -72,6 +72,18 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(self.game()["peer_count"], 0)
         self.assertEqual(capture.coverage(self.db, DAY, REVIEW)["counts"]["three_books"], 1)
 
+    def test_window_retains_frozen_slate_after_calendar_removes_it(self):
+        self.save(REVIEW, error="provider_failure")
+        later = {DAY + timedelta(days=i): [dict(SLATE[0], tip=stamp(TIP + timedelta(days=i)))]
+                 for i in range(1, 15)}
+        with patch.object(capture.store, "calendar", return_value=later), \
+                patch.object(capture, "fixtures", side_effect=later.__getitem__):
+            report = capture.window(self.db, DAY, REVIEW)
+        self.assertEqual(report["slates"][0]["day"], str(DAY))
+        self.assertEqual(report["slates"][-1]["day"], str(DAY + timedelta(days=13)))
+        self.assertEqual(report["counts"]["due"], 2)
+        self.assertEqual(report["counts"]["scheduled"], 15)
+
     def test_poll_or_other_game_cannot_confirm_old_pair(self):
         before = REVIEW - timedelta(seconds=60)
         self.save(before, [quote(before)], [quote(before)])
@@ -81,6 +93,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(self.game(before)["reason"], "needs_recheck")
         self.assertEqual(self.game(REVIEW + timedelta(seconds=121))["reason"], "stale")
         self.assertEqual(capture.coverage(self.db, DAY, REVIEW)["counts"]["rechecked"], 1)
+
+    def test_duplicate_delivery_keeps_a_fresh_verification_without_counting_another(self):
+        displayed = REVIEW - timedelta(seconds=55)
+        confirmed = REVIEW - timedelta(seconds=20)
+        self.save(displayed, [quote(displayed)])
+        self.save(confirmed, [quote(confirmed)])
+        self.assertEqual(self.game(confirmed)["reason"], "verified")
+        self.save(REVIEW, [quote(confirmed)], [quote(REVIEW)])
+        self.assertEqual(self.game()["reason"], "verified")
+        self.assertEqual(capture.diagnostics(self.db, DAY, REVIEW)["propline"]["rechecks"], 1)
+        self.assertEqual(self.game(confirmed + timedelta(seconds=121))["reason"], "stale")
 
     def test_matched_us_prices_compare_both_sides_without_double_counting(self):
         before = REVIEW - timedelta(seconds=40)
@@ -261,6 +284,26 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(result["notices"][0]["kind"], "review")
         fetch.assert_called_once()
         self.assertEqual(capture.local_board(DAY, self.t, self.path)["games"][0]["reason"], "quota_gap")
+
+    def test_daily_quota_cannot_be_overridden_by_an_unrelated_monthly_header(self):
+        headers = {"x-daily-limit": "1000", "x-daily-remaining": "0", "x-requests-remaining": "499"}
+        fetch = Mock(return_value=board(self.t, [quote(self.t)], headers=headers))
+        self.assertEqual(self.tick(fetch)["polls"][0]["usage"]["remaining"], 0)
+        self.t += timedelta(minutes=1)
+        self.assertEqual(self.tick(fetch)["polls"][0]["error"], "quota_gap")
+        fetch.assert_called_once()
+
+    def test_unverified_zero_charge_does_not_refund_a_failed_request(self):
+        with closing(capture.connect(self.path)) as db:
+            free_budget.initialize(db)
+            rid = free_budget.reserve(db, "the_odds_api", self.t)
+            worker._settle(db, rid, dict(provider="the_odds_api", http_status=503,
+                                         headers={"x-requests-last": "0"}))
+            self.assertEqual(free_budget.usage(db, "the_odds_api", self.t)["credits"], 1)
+            rid = free_budget.reserve(db, "the_odds_api", self.t)
+            headers = {"x-requests-last": "0", "x-requests-used": "1", "x-requests-remaining": "499"}
+            worker._settle(db, rid, dict(provider="the_odds_api", http_status=200, headers=headers))
+            self.assertEqual(free_budget.usage(db, "the_odds_api", self.t)["credits"], 1)
 
     def test_read_only_and_missing_key_never_use_network(self):
         self.assertEqual(len(capture.local_board(DAY, self.t, self.path)["games"]), 2)
