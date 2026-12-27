@@ -150,6 +150,19 @@ class TestMarkets(unittest.TestCase):
         self.assertFalse(self.view(later)["quotes"])
         self.assertTrue(self.view(self.now)["quotes"])
 
+    def test_scoreless_live_game_stays_closed_after_a_tip_correction(self):
+        when = self.tip + timedelta(seconds=1)
+        receipt = self.capture(when, status="1st 11:55", home_score=0, away_score=0)
+        self.assertEqual(self.view(when)["status"], "started")
+        later = when + timedelta(seconds=1)
+        self.capture(later, date=(self.tip + timedelta(minutes=5)).isoformat())
+        # Earlier parser versions stored the provider's raw status verbatim.
+        for status in ("in-progress", "live", "q1", "1st 11:55", "8:01 1st", "halftime"):
+            with self.subTest(status=status):
+                self.con.execute("UPDATE events SET status=? WHERE request_id=?", (status, receipt["id"]))
+                self.assertEqual(self.view(later)["reason"], "started")
+                self.assertFalse(self.view(later)["quotes"])
+
     def test_premature_or_implausible_final_cannot_grade_a_forecast(self):
         self.capture(self.now, status="Final", home_score=105, away_score=95)
         self.assertEqual(self.view(self.tip)["reason"], "invalid_final")

@@ -9,6 +9,8 @@ from src.Utils.Expected_Value import no_vig
 from src.forecast.features import valid_total
 
 MAX_PRICE_AGE = 300
+_LIVE_STATUSES = ("started", "in-progress", "in progress", "live", "halftime", "half time", "overtime")
+_PERIOD = re.compile(r"\b(?:q[1-4]|1st|2nd|3rd|4th|[0-9]*ot)\b")
 # side, price field, line field. Preserve the signs of *both* spread lines.
 MARKETS = {
     "moneyline": (("home", "home_ml", None), ("away", "away_ml", None)),
@@ -39,6 +41,12 @@ def _number(value):
         return None
 
 
+def live_status(status):
+    """Recognize a game clock even before either team scores."""
+    status = status.strip().lower()
+    return status in _LIVE_STATUSES or bool(_PERIOD.search(status))
+
+
 def event_status(game):
     status = str(game.get("status", "")).strip().lower()
     scores = [_number(game.get(f"{side}_score")) for side in ("home", "away")]
@@ -47,7 +55,8 @@ def event_status(game):
                 and valid_result(sum(scores), scores[0] - scores[1])):
             return "final", int(scores[0]), int(scores[1])
         return "invalid_final", None, None
-    if any(scores) or any(game.get(f"{side}_score") not in (None, "", 0, "0") for side in ("home", "away")):
+    if (game.get("live") or live_status(status) or any(scores)
+            or any(game.get(f"{side}_score") not in (None, "", 0, "0") for side in ("home", "away"))):
         return "started", None, None
     if (status in {"scheduled", "pre-game", "pregame", "not started", "pre", "upcoming"}
             or re.fullmatch(r"(?:0?[1-9]|1[0-2]):[0-5]\d\s*(am|pm)( et)?", status)):

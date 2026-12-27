@@ -4,7 +4,7 @@ from datetime import timedelta
 import math
 
 from src.Players.identity import team_name
-from .normalize import MARKETS, stamp, utc
+from .normalize import MARKETS, live_status, stamp, utc
 from .store import calendar
 
 WINDOWS = (1440, 360, 90, 30, 10, 2)
@@ -56,18 +56,25 @@ def replay(con, day, as_of, max_age_seconds=300):
             WHERE day=? AND received_at<=?
         ), revisions AS (
             SELECT e.*, r.day, r.received_at,
-                MAX(e.status IN ('started','final','invalid_final'))
-                    OVER (PARTITION BY game_id) AS seen_start,
                 ROW_NUMBER() OVER (PARTITION BY game_id
                     ORDER BY (e.status='final' AND r.received_at>=e.scheduled_tip_utc) DESC,
                              r.received_at DESC, r.id DESC) AS n
             FROM candidates JOIN events e USING(game_id) JOIN requests r ON r.id=e.request_id
             WHERE r.received_at<=?
         )
-        SELECT * FROM revisions WHERE n=1 AND day=? ORDER BY scheduled_tip_utc,game_id
+        SELECT * FROM revisions WHERE (n=1 AND day=?)
+            OR (n>1 AND status NOT IN ('scheduled','missing','provider_failure'))
+        ORDER BY n DESC, scheduled_tip_utc, game_id
     """, (day.isoformat(), stamp(as_of), stamp(as_of), day.isoformat()))
     result = []
+    started = set()
     for event in rows:
+        if event["n"] > 1:
+            # Older archives retain raw quarter clocks, including at 0–0.
+            # Check them before pricing the latest revision of each game.
+            if event["status"] in ("final", "invalid_final") or live_status(event["status"]):
+                started.add(event["game_id"])
+            continue
         item = {key: event[key] for key in ("game_id", "home_id", "away_id", "scheduled_tip_utc",
                                              "status", "home_score", "away_score", "received_at")}
         item.update(home=team_name(item["home_id"]), away=team_name(item["away_id"]), quotes=[])
@@ -84,7 +91,7 @@ def replay(con, day, as_of, max_age_seconds=300):
             reason = "missing"
         elif event["status"] != "scheduled":
             reason = event["status"]
-        elif event["seen_start"]:
+        elif event["game_id"] in started:
             item["status"] = reason = "started"
         elif as_of >= utc(event["scheduled_tip_utc"]):
             reason = "at_or_after_tip"
