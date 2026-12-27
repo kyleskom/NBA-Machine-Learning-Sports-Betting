@@ -18,9 +18,16 @@ def matchup(row):
 def compare_books(*, injuries, families):
     forecasts = live.predict_all(list(BOOKS), injuries=injuries, families=families)
     rows = [row for book in BOOKS for row in forecasts.get(book, [])]
-    missing = [name for book, name in BOOKS.items() if book not in forecasts or (rows and not forecasts[book])]
+    coverage = {book: {matchup(row) for row in forecasts.get(book, [])} for book in BOOKS}
+    games = set().union(*coverage.values())
+    missing = [name for book, name in BOOKS.items() if book not in forecasts or (games and not coverage[book])]
     if missing:
         print("No usable prices from " + ", ".join(missing) + ".", file=sys.stderr)
+    for game in sorted(games):
+        absent = [BOOKS[book] for book, available in coverage.items() if available and game not in available]
+        if absent:
+            _, away, home = game
+            print(f"{away} @ {home} has no usable prices from {', '.join(absent)}.", file=sys.stderr)
     # Stable sorting keeps the requested book and model order within each game.
     return sorted(rows, key=matchup)
 

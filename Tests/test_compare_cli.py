@@ -41,7 +41,18 @@ class CompareCLI(unittest.TestCase):
                   "FanDuel via Covers", "BetMGM via sbrscrape", "Utah Jazz @ Chicago Bulls"]
         positions = [text.index(label) for label in labels]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(self.stderr.getvalue(), "")
+        self.assertEqual(self.stderr.getvalue(), "Utah Jazz @ Chicago Bulls has no usable prices from FanDuel, BetMGM.\n")
+
+    def test_partial_suspension_is_explicit_without_inventing_a_json_price(self):
+        game = dict(away="Orlando Magic", home="Houston Rockets")
+        self.compare.return_value = {
+            "draftkings": [quote("draftkings", "espn")],
+            "fanduel": [quote("fanduel", "covers"), quote("fanduel", "covers", **game)],
+            "betmgm": [quote("betmgm", "covers"), quote("betmgm", "covers", **game)],
+        }
+        main.cli(["-odds=all", "--json"])
+        self.assertEqual(len(json.loads(self.stdout.getvalue())), 5)
+        self.assertEqual(self.stderr.getvalue(), "Orlando Magic @ Houston Rockets has no usable prices from DraftKings.\n")
 
     def test_partial_coverage_and_multiple_injury_models_leave_json_clean(self):
         predictions = [quote("fanduel", "covers", model=model, injury_status="applied")
