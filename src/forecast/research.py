@@ -34,10 +34,15 @@ def frozen(path=ARCHIVE):
     return rows, features
 
 
-def prepare(rows, out):
+def prepare(rows, out, *, v2=None):
     """Generate the independent basketball simulation before looking at any prices."""
     out.mkdir(exist_ok=True, parents=True)
-    rows, audit, _ = study.reconcile(rows.sort_values(KEY).reset_index(drop=True), DB_PATH)
+    rows = rows.sort_values(KEY).reset_index(drop=True)
+    if v2 is None:
+        rows, audit, _ = study.reconcile(rows, DB_PATH)
+    else:
+        rows, audit = v2.prepare(rows, labels=True)
+        rows = rows.reset_index(drop=True)
     audit.to_csv(out / "score-audit.csv", index=False)
     print("Projecting player availability", flush=True)
     players = dynamic_availability.build_distributions(rows, evaluation_file=out / "minute-evaluation.csv")

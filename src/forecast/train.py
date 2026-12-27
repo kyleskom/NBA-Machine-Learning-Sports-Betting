@@ -114,7 +114,20 @@ def choose(rows, x, y, names):
     return (name, int(penalty)), scores
 
 
-def train(rows, skipped, through, *, injuries=False):
+def input_hash(rows, x, version):
+    """Hash model inputs and targets independently of SQLite page layout."""
+    source = pd.concat([rows[KEY + ["SnapshotDate", "Score", "Win_Margin", "ML_Home", "ML_Away"]], x], axis=1)
+    if version == 2:
+        # Mixed archived price strings and their exported numeric equivalents must agree.
+        source = source.astype({"ML_Home": float, "ML_Away": float})
+    return hashlib.sha256(source.to_csv(index=False, float_format="%.10g").encode()).hexdigest()
+
+
+def train(rows, skipped, through, *, injuries=False, version=1):
+    if version not in (1, 2) or (version == 2) != ("FinalID" in rows):
+        raise ValueError("Forecast version and evidence disagree")
+    if version == 2 and (rows.FinalID.isna().any() or not rows.snapshot_status.eq("verified").all()):
+        raise ValueError("Missing verified v2 training evidence")
     if injuries:
         from .injuries import inputs
         x = inputs(rows, rows)
@@ -171,12 +184,9 @@ def train(rows, skipped, through, *, injuries=False):
         raise ValueError("Cutoff must follow the validation seasons")
     rows, x, y = rows[eligible], x[eligible], y[eligible]
     over, settled = over[eligible], settled[eligible]
-    # Hash model inputs and targets, independent of SQLite page layout.
-    source = pd.concat([rows[KEY + ["SnapshotDate", "Score", "Win_Margin", "ML_Home", "ML_Away"]], x], axis=1)
-    digest = hashlib.sha256(source.to_csv(index=False, float_format="%.10g").encode()).hexdigest()
-    bundle = dict(version=1, through=rows.Date.max(), data_sha256=digest,
+    bundle = dict(version=version, through=rows.Date.max(), data_sha256=input_hash(rows, x, version),
                   moneyline=fit(x, y, *ml), totals=fit(x[settled], over[settled], *total))
-    report.update(through=bundle["through"], data_sha256=digest, moneyline=ml, totals=total)
+    report.update(through=bundle["through"], data_sha256=bundle["data_sha256"], moneyline=ml, totals=total)
     return bundle, report, pd.concat(output)
 
 
