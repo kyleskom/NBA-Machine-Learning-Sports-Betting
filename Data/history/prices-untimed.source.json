@@ -1,0 +1,115 @@
+{
+  "source": "https://www.sportsbookreview.com/betting-odds/nba-basketball/money-line/full-game/?date=YYYY-MM-DD",
+  "official_finals": 104,
+  "matched_games": 79,
+  "book_games": 632,
+  "books": [
+    "bet365",
+    "bet_rivers_co",
+    "betmgm",
+    "caesars",
+    "draftkings",
+    "fanatics",
+    "fanduel",
+    "hardrock"
+  ],
+  "usage": "Untimed postgame snapshots. Never use as pregame data, fills or closing lines.",
+  "snapshots": [
+    {
+      "day": "2026-12-11",
+      "received_at": "2026-12-27T00:55:09.184422+00:00",
+      "sha256": "c660873665280be3fea1cac1587b16dbeee544b993b899b68d0eeef6c39e6afa",
+      "games": 0
+    },
+    {
+      "day": "2026-12-12",
+      "received_at": "2026-12-27T00:55:10.634080+00:00",
+      "sha256": "96ccacd2e7a40de4c4de7c2407f5d230c6a9e8f4dc2b5fbf3b99d7f8ba2c6459",
+      "games": 0
+    },
+    {
+      "day": "2026-12-13",
+      "received_at": "2026-12-27T00:55:11.982871+00:00",
+      "sha256": "2d9ea8a5c9e80b89048e5d3e85269f16ac21dd6c353cbb33e72f62697f1b2551",
+      "games": 0
+    },
+    {
+      "day": "2026-12-14",
+      "received_at": "2026-12-27T00:55:13.083032+00:00",
+      "sha256": "0215cdbfeec5699dd6673a4fa9ab191798b7facb25e4f1fa93f0dcbdaab84462",
+      "games": 0
+    },
+    {
+      "day": "2026-12-15",
+      "received_at": "2026-12-27T00:55:14.185649+00:00",
+      "sha256": "a637ad54a75ec765915d7acb52cd660bd6be00c98f0dcd9b9a93fdeceb4673f9",
+      "games": 2
+    },
+    {
+      "day": "2026-12-16",
+      "received_at": "2026-12-27T00:55:15.606501+00:00",
+      "sha256": "6396998fb99cc91cfef34233a99d9205f40e77e3d793377b82fd17eeddb39bb8",
+      "games": 13
+    },
+    {
+      "day": "2026-12-17",
+      "received_at": "2026-12-27T00:55:16.961517+00:00",
+      "sha256": "f898eaec0649f2502cf1c8e06fddbdb5f7086a647ad0474f764ffee465ac6eaa",
+      "games": 3
+    },
+    {
+      "day": "2026-12-18",
+      "received_at": "2026-12-27T00:55:18.415427+00:00",
+      "sha256": "94527a34653edc463f3ea914ca61c4420706d6bfba58bc7e67e9f6021aaa7a81",
+      "games": 12
+    },
+    {
+      "day": "2026-12-19",
+      "received_at": "2026-12-27T00:55:19.971180+00:00",
+      "sha256": "00ed8c119413052c4d9814ae541e4989776ed1b9dc8d409ef0fb9fe05e7fa52b",
+      "games": 4
+    },
+    {
+      "day": "2026-12-20",
+      "received_at": "2026-12-27T00:55:21.478116+00:00",
+      "sha256": "12305f3dbdbe95b61e313ee65c8eded7dd7404fcb42acda13e5d26d9b78cbb3c",
+      "games": 10
+    },
+    {
+      "day": "2026-12-21",
+      "received_at": "2026-12-27T00:55:22.877305+00:00",
+      "sha256": "e322b2c5d992f23355672067a5c4085193dda289b94efdb484462538de395455",
+      "games": 10
+    },
+    {
+      "day": "2026-12-22",
+      "received_at": "2026-12-27T00:55:24.351349+00:00",
+      "sha256": "dd3ebccc4d340ee8f9895ede2f686982ddde3101c4aa01485655797255d6d5d7",
+      "games": 3
+    },
+    {
+      "day": "2026-12-23",
+      "received_at": "2026-12-27T00:55:25.972154+00:00",
+      "sha256": "f2e9609bb8340ac1c013d0a294818ea334ec801499be4d9079e6c4f320799a2e",
+      "games": 15
+    },
+    {
+      "day": "2026-12-24",
+      "received_at": "2026-12-27T00:55:27.288353+00:00",
+      "sha256": "03bd11915e57dc8a64d5c84c52a8bcba365d02e14254d87a91b55d6d4c98b4d4",
+      "games": 0
+    },
+    {
+      "day": "2026-12-25",
+      "received_at": "2026-12-27T00:55:28.643058+00:00",
+      "sha256": "fc9ae33b9ba45e61c21c750cb87d60a2adcfda13fbf54d4b8f29aa8982a5cc56",
+      "games": 5
+    },
+    {
+      "day": "2026-12-26",
+      "received_at": "2026-12-27T00:55:29.977078+00:00",
+      "sha256": "df6463a8d1cd5f28cc38ba3847c8f21bd1606551f2979aab7fbb8ec27d02cd7e",
+      "games": 5
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# Forecast CLI and Flask service, without the legacy model runtimes.
+numpy==1.26.4
+pandas==2.1.1
+scipy==1.16.3
+sbrscrape==0.0.12
+requests>=2.32.5,<3
+colorama==0.4.6
+toml==0.10.2
+flask>=3.0,<4
+pypdf>=5.9,<7

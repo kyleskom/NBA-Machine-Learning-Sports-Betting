@@ -33,201 +33,25 @@ team_codes = {
     'Washington': 'Washington Wizards',
 }
 
-team_index_07 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Charlotte Bobcats': 2,
-    'Chicago Bulls': 3,
-    'Cleveland Cavaliers': 4,
-    'Dallas Mavericks': 5,
-    'Denver Nuggets': 6,
-    'Detroit Pistons': 7,
-    'Golden State Warriors': 8,
-    'Houston Rockets': 9,
-    'Indiana Pacers': 10,
-    'Los Angeles Clippers': 11,
-    'Los Angeles Lakers': 12,
-    'Memphis Grizzlies': 13,
-    'Miami Heat': 14,
-    'Milwaukee Bucks': 15,
-    'Minnesota Timberwolves': 16,
-    'New Jersey Nets': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Orlando Magic': 20,
-    'Philadelphia 76ers': 21,
-    'Phoenix Suns': 22,
-    'Portland Trail Blazers': 23,
-    'Sacramento Kings': 24,
-    'San Antonio Spurs': 25,
-    'Seattle SuperSonics': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
+# Preserve historical alphabetical indices, including the Clippers alias.
+def _team_index(*, seattle=False, new_jersey=False, current=False):
+    teams = set(team_codes.values())
+    teams.remove("Oklahoma City Thunder" if seattle else "Seattle SuperSonics")
+    teams.remove("Brooklyn Nets" if new_jersey else "New Jersey Nets")
+    if current:
+        teams.remove("Charlotte Bobcats")
+        teams.add("Charlotte Hornets")
+    index = {}
+    for i, name in enumerate(sorted(teams)):
+        index[name] = i
+        if current and name == "Los Angeles Clippers":
+            index["LA Clippers"] = i
+    return index
 
-team_index_08 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Charlotte Bobcats': 2,
-    'Chicago Bulls': 3,
-    'Cleveland Cavaliers': 4,
-    'Dallas Mavericks': 5,
-    'Denver Nuggets': 6,
-    'Detroit Pistons': 7,
-    'Golden State Warriors': 8,
-    'Houston Rockets': 9,
-    'Indiana Pacers': 10,
-    'Los Angeles Clippers': 11,
-    'Los Angeles Lakers': 12,
-    'Memphis Grizzlies': 13,
-    'Miami Heat': 14,
-    'Milwaukee Bucks': 15,
-    'Minnesota Timberwolves': 16,
-    'New Jersey Nets': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
 
-team_index_12 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
-
-team_index_13 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
-
-team_index_14 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
-
-team_index_current = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Hornets': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'LA Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
+team_index_07 = _team_index(seattle=True, new_jersey=True)
+team_index_08 = _team_index(new_jersey=True)
+team_index_12 = _team_index()
+team_index_13 = team_index_12.copy()
+team_index_14 = team_index_12.copy()
+team_index_current = _team_index(current=True)

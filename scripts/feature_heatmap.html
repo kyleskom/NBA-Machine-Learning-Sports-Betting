@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA forecast feature study</title>
+<style>
+:root {color-scheme: light dark; font: 16px/1.5 system-ui,sans-serif}
+body {max-width: 65rem; margin: auto; padding: 2vw 4vw 5rem}
+nav {display:flex; gap:1rem; flex-wrap:wrap; padding:1rem 0}
+h1,h2,h3 {letter-spacing:-.03em; line-height:1.2; margin:1.6em 0 .4em}
+h1 {margin-top:.6em; font-size:clamp(2rem,4vw,3rem)}
+h2 {border-top:1px solid GrayText; padding-top:1rem}
+p {margin:.35rem 0; max-width:78ch}
+.scroll {overflow:auto; margin:1rem 0 2rem}
+table {width:100%; font-size:.89rem; font-variant-numeric:tabular-nums; white-space:nowrap}
+td,th {padding:.55rem .65rem; text-align:right; border-radius:3px}
+th:first-child {text-align:left; position:sticky; left:0; background:Canvas; white-space:normal; min-width:8rem}
+tbody th {font-weight:500}
+small {display:block; font-weight:400}
+td:nth-last-of-type(2):has(+td:last-child:not([style])),td:last-child[style] {font-weight:700}
+@media print {body {padding:0} table {font-size:8pt} td,th {padding:.2rem} tr {break-inside:avoid}}
+</style>
+<body>
+<header><h1>Which inputs improve NBA forecasts?</h1>
+<p>Each season uses only earlier dates for fitting. Compare one change at a time, with the same games and penalty. Pooled scores weight every eligible game equally. Shading scales to each table.</p>
+<nav><a href="#moneyline">Moneyline</a><a href="#total">Game totals</a><a href="#method">How to read this</a></nav></header>
+<main>{{tables}}</main>
+<footer id="method"><h2>How to read this</h2>
+<p>For current inputs, subtract full-model log loss from loss after removal. For candidates, subtract loss after addition from full-model loss. Positive values favor including the feature. Probability movement measures sensitivity in either direction.</p>
+<p>Moneyline fits retain the market baseline, even when dropping the slope. Inputs can share information. Totals exclude pushes. Historical prices have unverified timing and recent form uses only eligible archived games.</p>
+<p>Intervals use {{draws}} paired resamples of game dates with fixed forecasts. They omit training uncertainty and multiple comparisons. The 2022–24 starting seasons informed penalty selection and 2025–26 has been reviewed. These comparisons cannot establish betting profitability.</p></footer>
+</body></html>

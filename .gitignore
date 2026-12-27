@@ -105,3 +105,15 @@ venv.bak/
 
 .idea
 .DS_Store
+
+# Local experiments and prospective paper records
+Data/Backtests/
+Data/paper*.sqlite*
+Data/market_observations.sqlite*
+Data/market_observations.lock
+Data/player_observations.sqlite*
+Data/PlayerData.sqlite*
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+Models/candidates/

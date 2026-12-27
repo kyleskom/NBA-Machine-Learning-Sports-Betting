@@ -1,0 +1,104 @@
+{
+  "choices": {
+    "xgb": {
+      "standard": "xgb/xgb-5/blend/damped",
+      "robust": "xgb/xgb-3/blend/damped"
+    },
+    "neural": {
+      "standard": "neural/short/bounded/plain",
+      "robust": "neural/n16/bounded/damped"
+    }
+  },
+  "settings": {
+    "xgb": {
+      "xgb-3": {
+        "family": "xgb",
+        "max_depth": 2,
+        "eta": 0.02,
+        "num_boost_round": 40,
+        "min_child_weight": 140,
+        "reg_lambda": 300,
+        "subsample": 0.85,
+        "colsample_bytree": 0.65,
+        "seed": 42
+      },
+      "xgb-1": {
+        "family": "xgb",
+        "max_depth": 1,
+        "eta": 0.03,
+        "num_boost_round": 40,
+        "min_child_weight": 140,
+        "reg_lambda": 200,
+        "subsample": 1.0,
+        "colsample_bytree": 1.0,
+        "seed": 42
+      },
+      "xgb-5": {
+        "family": "xgb",
+        "max_depth": 3,
+        "eta": 0.015,
+        "num_boost_round": 55,
+        "min_child_weight": 100,
+        "reg_lambda": 200,
+        "subsample": 0.8,
+        "colsample_bytree": 0.6,
+        "seed": 42
+      },
+      "all-columns": {
+        "family": "xgb",
+        "max_depth": 2,
+        "eta": 0.02,
+        "num_boost_round": 40,
+        "min_child_weight": 140,
+        "reg_lambda": 300,
+        "subsample": 0.85,
+        "colsample_bytree": 1.0,
+        "seed": 42
+      }
+    },
+    "neural": {
+      "n24x8": {
+        "widths": [
+          24,
+          8
+        ],
+        "l2": 0.01,
+        "dropout": 0.15,
+        "rate": 0.002,
+        "epochs": 16,
+        "seed": 417
+      },
+      "n8s": {
+        "widths": [
+          8
+        ],
+        "l2": 0.02,
+        "dropout": 0.0,
+        "rate": 0.002,
+        "epochs": 12,
+        "seed": 417
+      },
+      "n16": {
+        "widths": [
+          16
+        ],
+        "l2": 0.02,
+        "dropout": 0.15,
+        "rate": 0.003,
+        "epochs": 16,
+        "seed": 417
+      },
+      "short": {
+        "widths": [
+          24,
+          8
+        ],
+        "l2": 0.03,
+        "dropout": 0.15,
+        "rate": 0.0015,
+        "epochs": 6,
+        "seed": 417
+      }
+    }
+  }
+}
