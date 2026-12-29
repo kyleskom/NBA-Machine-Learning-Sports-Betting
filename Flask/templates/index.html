@@ -11,8 +11,21 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
 <body>
-    {% set fanduel_games = data.get('fanduel') or {} %}
-    {% set games_count = fanduel_games|length %}
+    {% macro team_line(line) %}
+    <div>
+        <div class="line-row">
+            <span>{{ line.team }}</span>
+            <span class="odds">{{ line.odds if line.odds is not none else '--' }}</span>
+            <span class="confidence">{{ (line.confidence ~ '%') if line.confidence is not none else '--' }}</span>
+            <span class="ev{% if line.ev is not none %} {{ 'positive' if line.ev > 0 else 'negative' }}{% endif %}">
+                {{ line.ev if line.ev is not none else '--' }}
+            </span>
+        </div>
+        <div class="confidence-bar" style="--bar: {{ line.confidence or 0.0 }}%;">
+            <span></span>
+        </div>
+    </div>
+    {% endmacro %}
     <div class="page">
         <div class="backdrop">
             <div class="glow glow-1"></div>
@@ -45,10 +58,10 @@
             <section class="hero">
                 <div class="hero-copy reveal">
                     <div class="eyebrow">NBA Machine Learning</div>
-                    <h1>Sharper NBA edges, distilled from every possession.</h1>
+                    <h1>NBA predictions for today’s matchups.</h1>
                     <p>
-                        Model-driven win probabilities and totals picks, enriched with sportsbook odds,
-                        expected value, and bankroll guidance. Updated daily for today's slate.
+                        Compare win probabilities, totals picks and expected values
+                        with the latest available sportsbook odds.
                     </p>
                     <div class="hero-actions">
                         <a class="btn btn-primary" href="#picks">Explore Today's Board</a>
@@ -57,7 +70,7 @@
                     <div class="hero-metrics">
                         <div class="metric-card">
                             <span>Today's slate</span>
-                            <strong>{{ games_count }} matchups</strong>
+                            <strong>{{ cards|length }} matchups</strong>
                         </div>
                         <div class="metric-card">
                             <span>Sportsbooks</span>
@@ -78,15 +91,15 @@
                     <div class="pulse-grid">
                         <div class="pulse-item">
                             <span class="eyebrow">ML Accuracy</span>
-                            <strong>~69%</strong>
+                            <strong>Unavailable</strong>
                         </div>
                         <div class="pulse-item">
                             <span class="eyebrow">Totals Accuracy</span>
-                            <strong>~55%</strong>
+                            <strong>Unavailable</strong>
                         </div>
                         <div class="pulse-item">
-                            <span class="eyebrow">Kelly Enabled</span>
-                            <strong>Optional</strong>
+                            <span class="eyebrow">Kelly sizing</span>
+                            <strong>Optional in CLI</strong>
                         </div>
                     </div>
                     <div class="chip">Updated {{ today }}</div>
@@ -105,7 +118,7 @@
                 <div class="insights-grid">
                     <div class="insight-card reveal">
                         <h4>EV Overlay</h4>
-                        <p>Every side includes expected value so you can separate noise from true edge.</p>
+                        <p>Expected value is shown per 100 units when a price is available.</p>
                     </div>
                     <div class="insight-card reveal" data-delay="80">
                         <h4>Rest-Aware Features</h4>
@@ -117,7 +130,7 @@
                     </div>
                     <div class="insight-card reveal" data-delay="240">
                         <h4>Totals Confidence</h4>
-                        <p>Over/under picks include probability confidence to gauge conviction.</p>
+                        <p>Hover over a total to see the model’s confidence in its pick.</p>
                     </div>
                 </div>
             </section>
@@ -133,103 +146,49 @@
                 </div>
 
                 <div class="picks-grid">
-                    {% for game_key, fd_game in fanduel_games.items() %}
-                    {% set teams = game_key.split(':') %}
-                    {% set away_team = teams[0] %}
-                    {% set home_team = teams[1] %}
-                    {% set lean_team = away_team %}
-                    {% set lean_conf = 0 %}
-                    {% if fd_game and fd_game.away_confidence %}
-                        {% set lean_conf = fd_game.away_confidence|default('0')|float %}
-                    {% endif %}
-                    {% if fd_game and fd_game.home_confidence and (fd_game.home_confidence|float) > lean_conf %}
-                        {% set lean_team = fd_game.home_team %}
-                        {% set lean_conf = fd_game.home_confidence|float %}
-                    {% endif %}
+                    {% for game in cards %}
                     <article class="game-card reveal" data-delay="{{ loop.index0 * 60 }}">
                         <div class="game-header">
                             <div class="matchup">
-                                <div class="team-stack">
-                                    <span class="team-name" data-bs-toggle="modal" data-bs-target="#modal-{{ away_team|replace(' ', '-')|lower }}">{{ away_team }}</span>
-                                    <span class="team-name" data-bs-toggle="modal" data-bs-target="#modal-{{ home_team|replace(' ', '-')|lower }}">{{ home_team }}</span>
-                                </div>
-                                <span class="at">@</span>
+                                {% for name in game.teams %}
+                                {% if not loop.first %}<span class="at">@</span>{% endif %}
+                                <button type="button" class="team-name" data-bs-toggle="modal"
+                                    data-bs-target="#modal-{{ teams[name] }}">{{ name }}</button>
+                                {% endfor %}
                             </div>
                             <div class="lean">
                                 <span>Model lean</span>
-                                <strong>{{ lean_team }}</strong>
-                                <div class="player-meta">{{ lean_conf|round(1) }}% confidence</div>
+                                <strong>{{ game.lean }}</strong>
+                                <div class="player-meta">{{ game.confidence }}% confidence</div>
                             </div>
                         </div>
                         <div class="books-grid">
-                            {% for sportsbook in ['fanduel', 'draftkings', 'betmgm'] %}
-                            {% set book_data = data.get(sportsbook) or {} %}
-                            {% set sbgame = book_data.get(game_key) %}
+                            {% for book, card in game.books.items() %}
                             <div class="book-card">
                                 <div class="book-head">
-                                    <span class="book-name">{{ sportsbook }}</span>
-                                    {% if sbgame %}
-                                        {% if sbgame.ou_pick %}
-                                            <span class="ou-chip {% if sbgame.ou_pick == 'UNDER' %}under{% endif %}">{{ sbgame.ou_pick }} {{ sbgame.ou_value }}</span>
-                                        {% endif %}
+                                    <span class="book-name">{{ book }}</span>
+                                    {% if card and card.ou_pick %}
+                                    <span class="ou-chip {{ card.ou_pick|lower }}"
+                                        {% if card.ou_confidence is not none %}title="{{ card.ou_confidence|round(1) }}% confidence"{% endif %}>
+                                        {{ card.ou_pick }} {{ card.total }}
+                                    </span>
                                     {% endif %}
                                 </div>
-                                {% if sbgame %}
-                                    {% set away_conf = sbgame.away_confidence|default('0')|float %}
-                                    {% set home_conf = sbgame.home_confidence|default('0')|float %}
-                                    {% set away_ev = sbgame.away_team_ev|default('0')|float %}
-                                    {% set home_ev = sbgame.home_team_ev|default('0')|float %}
-                                    <div class="book-lines">
-                                        <div>
-                                            <div class="line-row">
-                                                <span>{{ sbgame.away_team }}</span>
-                                                <span class="odds">
-                                                    {% if sbgame.away_team_odds %}
-                                                        {% if sbgame.away_team_odds|int > 0 %}+{% endif %}{{ sbgame.away_team_odds }}
-                                                    {% else %}
-                                                        --
-                                                    {% endif %}
-                                                </span>
-                                                <span class="confidence">
-                                                    {% if sbgame.away_confidence %}{{ sbgame.away_confidence }}%{% else %}--{% endif %}
-                                                </span>
-                                                <span class="ev {% if away_ev > 0 %}positive{% else %}negative{% endif %}">
-                                                    {{ sbgame.away_team_ev if sbgame.away_team_ev else '--' }}
-                                                </span>
-                                            </div>
-                                            <div class="confidence-bar" style="--bar: {{ away_conf }}%;">
-                                                <span></span>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div class="line-row">
-                                                <span>{{ sbgame.home_team }}</span>
-                                                <span class="odds">
-                                                    {% if sbgame.home_team_odds %}
-                                                        {% if sbgame.home_team_odds|int > 0 %}+{% endif %}{{ sbgame.home_team_odds }}
-                                                    {% else %}
-                                                        --
-                                                    {% endif %}
-                                                </span>
-                                                <span class="confidence">
-                                                    {% if sbgame.home_confidence %}{{ sbgame.home_confidence }}%{% else %}--{% endif %}
-                                                </span>
-                                                <span class="ev {% if home_ev > 0 %}positive{% else %}negative{% endif %}">
-                                                    {{ sbgame.home_team_ev if sbgame.home_team_ev else '--' }}
-                                                </span>
-                                            </div>
-                                            <div class="confidence-bar" style="--bar: {{ home_conf }}%;">
-                                                <span></span>
-                                            </div>
-                                        </div>
-                                    </div>
+                                {% if card %}
+                                <div class="book-lines">
+                                    {% for line in card.lines %}
+                                    {{ team_line(line) }}
+                                    {% endfor %}
+                                </div>
                                 {% else %}
-                                    <div class="empty-book">No odds for this matchup.</div>
+                                <div class="empty-book">No odds for this matchup.</div>
                                 {% endif %}
                             </div>
                             {% endfor %}
                         </div>
                     </article>
+                    {% else %}
+                    <p class="empty-book">No matchups available.</p>
                     {% endfor %}
                 </div>
             </section>
@@ -265,13 +224,13 @@
         </main>
 
         <footer class="footer">
-            Built for sharper NBA decisions. Data + models update daily.
+            NBA Edge Lab · Matchups follow the FanDuel slate.
         </footer>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="{{ url_for('static', filename='app.js') }}"></script>
     {% include 'team_modal.html' %}
     {% include 'player_modal.html' %}
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

@@ -8,10 +8,9 @@
             <div class="modal-body">
                 <div class="d-flex align-items-center gap-3 mb-4">
                     <img id="player-headshot"
-                        src=""
                         alt=""
                         class="player-headshot"
-                        style="display: none;">
+                        hidden>
                     <div>
                         <div id="player-name" class="player-name"></div>
                         <div id="player-details" class="tag-row"></div>
@@ -26,9 +25,9 @@
                     </div>
                 </div>
 
-                <div id="stats-error" class="text-danger" style="display: none;"></div>
+                <div id="stats-error" class="text-danger" hidden></div>
 
-                <div id="stats-table" class="table-responsive stats-table opacity-0" style="transition: opacity 0.3s ease-in-out;">
+                <div id="stats-table" class="table-responsive stats-table" hidden>
                     <table class="table table-hover">
                         <thead>
                             <tr>
@@ -53,107 +52,3 @@
         </div>
     </div>
 </div>
-
-<script>
-    function formatGameDate(gameId) {
-        const date = gameId.substring(0, 8);
-        return `${date.substring(4, 6)}/${date.substring(6, 8)}/${date.substring(2, 4)}`;
-    }
-
-    function resetModalState() {
-        document.getElementById('stats-loading').style.display = 'block';
-        const statsTable = document.getElementById('stats-table');
-        statsTable.style.display = 'none';
-        statsTable.classList.add('opacity-0');
-        document.getElementById('stats-error').style.display = 'none';
-        document.getElementById('stats-body').innerHTML = '';
-
-        document.getElementById('player-headshot').src = '';
-        document.getElementById('player-name').textContent = '';
-        document.getElementById('player-details').innerHTML = '';
-        document.getElementById('player-injury').innerHTML = '';
-        const playerHeadshot = document.getElementById('player-headshot');
-        playerHeadshot.style.display = 'none';
-        playerHeadshot.src = '';
-    }
-
-    document.getElementById('player-modal').addEventListener('shown.bs.modal', function() {
-        const playerId = document.getElementById('player-modal-id').textContent;
-        resetModalState();
-
-        fetch(`/player-stats/${playerId}`)
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    const playerHeadshot = document.getElementById('player-headshot');
-                    playerHeadshot.onload = function() {
-                        playerHeadshot.style.display = 'block';
-                    };
-                    playerHeadshot.onerror = function() {
-                        this.src = 'https://cdn.nba.com/headshots/nba/latest/1040x760/fallback.png';
-                        this.style.display = 'block';
-                    };
-                    playerHeadshot.src = data.player.headshot;
-
-                    document.getElementById('player-name').textContent = data.player.name;
-                    document.getElementById('player-details').innerHTML = `
-                        <span class="tag">#${data.player.number || 'N/A'}</span>
-                        <span class="tag">${data.player.position || 'N/A'}</span>
-                        <span class="tag">${data.player.team || 'N/A'}</span>
-                    `;
-
-                    const injuryEl = document.getElementById('player-injury');
-                    if (data.player.injury && data.player.injury.designation) {
-                        let injuryStatus = data.player.injury.designation;
-                        if (data.player.injury.description) {
-                            injuryStatus += ` - ${data.player.injury.description}`;
-                        }
-                        injuryEl.innerHTML = `
-                            <span class="status-chip status-injured">${injuryStatus}</span>
-                        `;
-                    } else {
-                        injuryEl.innerHTML = `<span class="status-chip status-healthy">Healthy</span>`;
-                    }
-
-                    if (data.games && data.games.length > 0) {
-                        const statsBody = document.getElementById('stats-body');
-                        statsBody.innerHTML = data.games.map(game => `
-                            <tr>
-                                <td>${formatGameDate(game.gameID)}</td>
-                                <td>${game.mins}</td>
-                                <td>${game.pts}</td>
-                                <td>${game.reb}</td>
-                                <td>${game.ast}</td>
-                                <td>${game.stl}</td>
-                                <td>${game.blk}</td>
-                                <td>${game.TOV}</td>
-                                <td>${game.fgp}%</td>
-                            </tr>
-                        `).join('');
-
-                        const statsTable = document.getElementById('stats-table');
-                        statsTable.style.display = 'block';
-                        setTimeout(() => {
-                            statsTable.classList.remove('opacity-0');
-                        }, 50);
-                    } else {
-                        throw new Error('No game data available');
-                    }
-                } else {
-                    throw new Error('Failed to fetch player data');
-                }
-            })
-            .catch(error => {
-                console.error("Error loading player stats:", error);
-                document.getElementById('stats-error').textContent = error.message;
-                document.getElementById('stats-error').style.display = 'block';
-            })
-            .finally(() => {
-                document.getElementById('stats-loading').style.display = 'none';
-            });
-    });
-
-    document.getElementById('player-modal').addEventListener('hidden.bs.modal', function() {
-        resetModalState();
-    });
-</script>
