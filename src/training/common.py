@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -35,9 +36,13 @@ MONEYLINE = Target("moneyline", "Home-Team-Win", 2)
 TOTALS = Target("totals", "OU-Cover", 3)
 
 
-def parser_for(description, *, dataset, trials, neural=False):
+def parser_for(description, *, dataset, trials, neural=False, model_dir=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--dataset", default=dataset, help="Dataset table name.")
+    parser.add_argument("--database", type=Path, help="Use a separate training database.")
+    if model_dir is not None:
+        parser.add_argument("--model-dir", type=Path, default=model_dir,
+                            help="Save training outputs in this directory.")
     parser.add_argument("--trials", type=int, default=trials, help="Number of parameter trials.")
     parser.add_argument("--seed", type=int, default=42, help="Random seed.")
     if neural:
@@ -71,7 +76,7 @@ def load_dataset(dataset_name, db=DATASET_DB, *, fallback=None):
 def command_data(parser, args, db, *, default=None, fallback=None):
     table = default if args.dataset is None else args.dataset
     try:
-        frame = load_dataset(table, db, fallback=fallback if args.dataset is None else None)
+        frame = load_dataset(table, args.database or db, fallback=fallback if args.dataset is None else None)
     except ValueError as exc:
         parser.error(str(exc))
     if frame.empty:

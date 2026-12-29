@@ -118,3 +118,5 @@ Data/PlayerData.sqlite*
 *.sqlite-wal
 *.sqlite-shm
 Models/candidates/
+Data/OddsData.rest.sqlite
+Data/OddsData.dates.sqlite

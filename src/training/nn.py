@@ -176,9 +176,9 @@ def train(frame, target, args, model_dir):
 def main(target, argv=None, *, db=DATASET_DB, model_dir=MODEL_DIR):
     parser = parser_for(
         f"Train NN {target.name} model (random search).",
-        dataset=DEFAULT_DATASET, trials=50, neural=True,
+        dataset=DEFAULT_DATASET, model_dir=model_dir, trials=50, neural=True,
     )
     args = parser.parse_args(argv)
     frame = command_data(parser, args, db)
     if not frame.empty:
-        return train(frame, target, args, model_dir)
+        return train(frame, target, args, args.model_dir)

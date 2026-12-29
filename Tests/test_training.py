@@ -117,7 +117,7 @@ class TrainingContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Available tables: dataset_2012-26"):
                 common.load_dataset("missing", db)
             with redirect_stdout(io.StringIO()) as out:
-                logistic.main(MONEYLINE, ["--trials", "1", "--splits", "2"], db=db)
+                logistic.main(MONEYLINE, ["--trials", "1", "--splits", "2", "--database", str(db)])
             self.assertEqual(list(Path(tmp).iterdir()), [db])
         for field in ("Using dataset_2012-26", "Best val log loss:", "Test accuracy:",
                       "Test log loss:", "Classification report:", "precision", "recall"):
@@ -146,7 +146,7 @@ class TrainingContractTests(unittest.TestCase):
             db = Path(tmp) / "data.sqlite"
             write_table(db, nn.DEFAULT_DATASET, games())
             with redirect_stdout(io.StringIO()):
-                path = nn.main(MONEYLINE, ["--trials", "1"], db=db, model_dir=Path(tmp))
+                path = nn.main(MONEYLINE, ["--trials", "1", "--database", str(db), "--model-dir", tmp])
             self.assertTrue(path.exists())
             self.assertFalse(list(Path(tmp).rglob("best*temp*")))
             self.assertEqual(path.with_suffix(".features.txt").read_text().splitlines(),
@@ -190,7 +190,7 @@ class TrainingContractTests(unittest.TestCase):
                 args = ["--dataset", common.PREGAME_TABLE, "--trials", "1", "--splits", "2",
                         "--calibration", method]
                 with patch.object(xgb, "sample_params", return_value=(params, 2)), redirect_stdout(io.StringIO()):
-                    path = xgb.main(TOTALS, args, db=db, model_dir=directory)
+                    path = xgb.main(TOTALS, [*args, "--database", str(db), "--model-dir", str(directory)])
                 self.assertIn("%_UO_", path.name)
                 self.assertTrue(path.name.endswith("_nb2_pregame_v1.json"))
                 self.assertEqual(path.with_suffix(".features.txt").read_text().splitlines(),
