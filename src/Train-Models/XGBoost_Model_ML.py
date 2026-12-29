@@ -1,8 +1,9 @@
 """Compatibility entry point for XGBoost Model moneyline training."""
 
 from functools import partial
+from importlib.util import find_spec
 
-if __name__ == "__main__" and not __package__:
+if find_spec("src") is None:
     import _training_root
 
 from src.training import xgb
