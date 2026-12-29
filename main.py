@@ -1,173 +1,129 @@
+"""Today's NBA moneyline and totals predictions."""
+
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime
+from functools import partial
+from zoneinfo import ZoneInfo
 
 import pandas as pd
-import tensorflow as tf
-from colorama import Fore, Style
+import toml
+from colorama import colorama_text
 
 from src.DataProviders.SbrOddsProvider import SbrOddsProvider
+from src.paths import CONFIG_PATH, DATA_DIR
 from src.Predict import NN_Runner, XGBoost_Runner
-from src.Utils.Dictionaries import team_index_current
+from src.Predict.inputs import get_matchups, prepare_inputs, scheduled_games
+from src.Predict.results import predict_games, print_predictions
 from src.Utils.tools import (
+    create_todays_games,
     create_todays_games_from_odds,
     get_json_data,
-    to_data_frame,
     get_todays_games_json,
-    create_todays_games,
+    to_data_frame,
 )
 
-TODAYS_GAMES_URL = "https://data.nba.com/data/10s/v2015/json/mobile_teams/nba/2026/scores/00_todays_scores.json"
-DATA_URL = "https://stats.nba.com/stats/leaguedashteamstats?Conference=&DateFrom=&DateTo=&Division=&GameScope=&GameSegment=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&MeasureType=Base&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PaceAdjust=N&PerMode=PerGame&Period=0&PlayerExperience=&PlayerPosition=&PlusMinus=N&Rank=N&Season=2026-27&SeasonSegment=&SeasonType=Regular%20Season&ShotClockRange=&StarterBench=&TeamID=0&TwoWay=0&VsConference=&VsDivision="
-SCHEDULE_PATH = "Data/nba-2026-UTC.csv"
-
-
-def create_todays_games_data(games, df, odds, schedule_df, today):
-    match_data = []
-    todays_games_uo = []
-    home_team_odds = []
-    away_team_odds = []
-
-    for game in games:
-        home_team, away_team = game
-        if home_team not in team_index_current or away_team not in team_index_current:
-            continue
-        if odds:
-            game_key = f"{home_team}:{away_team}"
-            game_odds = odds[game_key]
-            todays_games_uo.append(game_odds['under_over_odds'])
-            home_team_odds.append(game_odds[home_team]['money_line_odds'])
-            away_team_odds.append(game_odds[away_team]['money_line_odds'])
-        else:
-            todays_games_uo.append(input(home_team + ' vs ' + away_team + ': '))
-            home_team_odds.append(input(home_team + ' odds: '))
-            away_team_odds.append(input(away_team + ' odds: '))
-
-        # calculate days rest for both teams
-        home_games = schedule_df[
-            (schedule_df['Home Team'] == home_team) | (schedule_df['Away Team'] == home_team)
-        ]
-        away_games = schedule_df[
-            (schedule_df['Home Team'] == away_team) | (schedule_df['Away Team'] == away_team)
-        ]
-        previous_home_games = home_games.loc[
-            home_games['Date'] <= today
-        ].sort_values('Date', ascending=False).head(1)['Date']
-        previous_away_games = away_games.loc[
-            away_games['Date'] <= today
-        ].sort_values('Date', ascending=False).head(1)['Date']
-        if len(previous_home_games) > 0:
-            last_home_date = previous_home_games.iloc[0]
-            home_days_off = timedelta(days=1) + today - last_home_date
-        else:
-            home_days_off = timedelta(days=7)
-        if len(previous_away_games) > 0:
-            last_away_date = previous_away_games.iloc[0]
-            away_days_off = timedelta(days=1) + today - last_away_date
-        else:
-            away_days_off = timedelta(days=7)
-        home_team_series = df.iloc[team_index_current.get(home_team)]
-        away_team_series = df.iloc[team_index_current.get(away_team)]
-        stats = pd.concat([home_team_series, away_team_series])
-        stats['Days-Rest-Home'] = home_days_off.days
-        stats['Days-Rest-Away'] = away_days_off.days
-        match_data.append(stats)
-
-    games_data_frame = pd.concat(match_data, ignore_index=True, axis=1)
-    games_data_frame = games_data_frame.T
-
-    frame_ml = games_data_frame.drop(columns=['TEAM_ID', 'TEAM_NAME'])
-    data = frame_ml.values
-    data = data.astype(float)
-
-    return data, todays_games_uo, frame_ml, home_team_odds, away_team_odds
+LIVE = toml.load(CONFIG_PATH)["live"]
+YEAR = LIVE["season"].split("-")[0]
+TODAYS_GAMES_URL = LIVE["games_url"].format(year=YEAR)
+DATA_URL = LIVE["stats_url"].format(season=LIVE["season"])
+SCHEDULE_PATH = DATA_DIR / LIVE["schedule"].format(year=YEAR)
+XGB_HEADER = "---------------XGBoost Model Predictions---------------"
+NN_HEADER = "------------Neural Network Model Predictions-----------"
+SEPARATOR = "-------------------------------------------------------"
 
 
 def load_schedule():
-    return pd.read_csv(SCHEDULE_PATH, parse_dates=['Date'], date_format='%d/%m/%Y %H:%M')
+    return pd.read_csv(SCHEDULE_PATH, parse_dates=["Date"], date_format="%d/%m/%Y %H:%M")
 
 
-def resolve_games(odds, sportsbook):
-    if odds:
-        games = create_todays_games_from_odds(odds)
-        if len(games) == 0:
-            print("No games found.")
-            return None, None
-        game_key = f"{games[0][0]}:{games[0][1]}"
-        if game_key not in odds:
-            print(game_key)
-            print(
-                Fore.RED,
-                "--------------Games list not up to date for todays games!!! Scraping disabled until list is updated.--------------",
-            )
-            print(Style.RESET_ALL)
-            return games, None
+def resolve_games(odds, sportsbook, *, interactive=True):
+    if not odds:
+        if not interactive:
+            return [], None
+        response = get_todays_games_json(TODAYS_GAMES_URL)
+        if response is not None:
+            return create_todays_games(response), None
+        print("Live schedule unavailable. Using the local schedule (US Eastern dates).")
+        day = datetime.now(ZoneInfo("America/New_York")).date()
+        return scheduled_games(load_schedule(), day), None
+    games = create_todays_games_from_odds(odds)
+    if interactive and games:
         print(f"------------------{sportsbook} odds data------------------")
-        for game_key in odds.keys():
-            home_team, away_team = game_key.split(":")
-            print(
-                f"{away_team} ({odds[game_key][away_team]['money_line_odds']}) @ "
-                f"{home_team} ({odds[game_key][home_team]['money_line_odds']})"
-            )
-        return games, odds
-
-    games_json = get_todays_games_json(TODAYS_GAMES_URL)
-    return create_todays_games(games_json), None
+        for home, away in games:
+            prices = odds[f"{home}:{away}"]
+            hp = prices.get(home, {}).get("money_line_odds")
+            ap = prices.get(away, {}).get("money_line_odds")
+            print(f"{away} ({ap}) @ {home} ({hp})")
+    return games, odds
 
 
+def load_slate(sportsbook, *, interactive=False):
+    odds = SbrOddsProvider(sportsbook=sportsbook).get_odds() if sportsbook else None
+    pairs, odds = resolve_games(odds, sportsbook, interactive=interactive)
+    games = get_matchups(pairs, odds, input)
+    if not games:
+        return [], pd.DataFrame()
+    stats = to_data_frame(get_json_data(DATA_URL))
+    return prepare_inputs(games, stats, load_schedule(), datetime.today())
+
+
+def predict_board(sportsbook):
+    """Flask uses structured results and never falls back to console prompts."""
+    games, frame = load_slate(sportsbook)
+    return predict_games(games, frame, XGBoost_Runner.probabilities)
+
+
+def create_todays_games_data(games, df, odds, schedule_df, today):
+    """Original five-output API for scripts supplying their own team stats."""
+    matchups = get_matchups(games, odds or None, input)
+    accepted, frame = prepare_inputs(matchups, df, schedule_df, today)
+    return (
+        frame.to_numpy(dtype=float), [game.total for game in accepted], frame,
+        [game.home_odds for game in accepted], [game.away_odds for game in accepted],
+    )
+
+
+@colorama_text()
 def run_models(data, normalized_data, todays_games_uo, frame_ml, games, home_team_odds, away_team_odds, args):
+    """Compatibility entry point for prebuilt arrays."""
+    inputs = todays_games_uo, frame_ml, games, home_team_odds, away_team_odds, args.kc
     if args.xgb:
-        print("---------------XGBoost Model Predictions---------------")
-        XGBoost_Runner.xgb_runner(
-            data, todays_games_uo, frame_ml, games, home_team_odds, away_team_odds, args.kc
-        )
-        print("-------------------------------------------------------")
+        print(XGB_HEADER)
+        XGBoost_Runner.xgb_runner(data, *inputs)
+        print(SEPARATOR)
     if args.nn:
-        print("------------Neural Network Model Predictions-----------")
-        NN_Runner.nn_runner(
-            normalized_data, todays_games_uo, frame_ml, games, home_team_odds, away_team_odds, args.kc
-        )
-        print("-------------------------------------------------------")
+        print(NN_HEADER)
+        NN_Runner.nn_runner(normalized_data, *inputs)
+        print(SEPARATOR)
 
 
 def main(args):
-    odds = None
-    if args.odds:
-        odds = SbrOddsProvider(sportsbook=args.odds).get_odds()
-    games, odds = resolve_games(odds, args.odds)
-    if games is None:
+    games, frame = load_slate(args.odds, interactive=True)
+    if not games:
+        print("No games found.")
         return
+    with colorama_text():
+        if args.xgb or args.A:
+            print(XGB_HEADER)
+            score = partial(XGBoost_Runner.probabilities, raw=getattr(args, "raw", False))
+            print_predictions(predict_games(games, frame, score), args.kc)
+            print(SEPARATOR)
+        if args.nn or args.A:
+            print(NN_HEADER)
+            print_predictions(predict_games(games, frame, NN_Runner.probabilities), args.kc, home_first=True)
+            print(SEPARATOR)
 
-    stats_json = get_json_data(DATA_URL)
-    df = to_data_frame(stats_json)
-    schedule_df = load_schedule()
-    today = datetime.today()
-    data, todays_games_uo, frame_ml, home_team_odds, away_team_odds = create_todays_games_data(
-        games, df, odds, schedule_df, today
-    )
 
-    if args.A:
-        args.xgb = True
-        args.nn = True
-
-    normalized_data = tf.keras.utils.normalize(data, axis=1) if args.nn else None
-    run_models(
-        data,
-        normalized_data,
-        todays_games_uo,
-        frame_ml,
-        games,
-        home_team_odds,
-        away_team_odds,
-        args,
-    )
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-xgb", action="store_true", help="Run with XGBoost Model")
+    parser.add_argument("-nn", action="store_true", help="Run with Neural Network Model")
+    parser.add_argument("-A", action="store_true", help="Run all Models")
+    parser.add_argument("-odds", help="Sportsbook (fanduel, draftkings, betmgm, pointsbet, caesars, wynn, bet_rivers_ny)")
+    parser.add_argument("-kc", action="store_true", help="Show the Kelly percentage of bankroll")
+    parser.add_argument("--raw", action="store_true", help="Use raw XGBoost probabilities without calibration")
+    return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Model to Run')
-    parser.add_argument('-xgb', action='store_true', help='Run with XGBoost Model')
-    parser.add_argument('-nn', action='store_true', help='Run with Neural Network Model')
-    parser.add_argument('-A', action='store_true', help='Run all Models')
-    parser.add_argument('-odds', help='Sportsbook to fetch from. (fanduel, draftkings, betmgm, pointsbet, caesars, wynn, bet_rivers_ny')
-    parser.add_argument('-kc', action='store_true', help='Calculates percentage of bankroll to bet based on model edge')
-    args = parser.parse_args()
-    main(args)
+    main(parse_args())

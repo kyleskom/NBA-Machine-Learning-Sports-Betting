@@ -1,147 +1,49 @@
-import copy
-import re
-from pathlib import Path
+"""Keras inference. TensorFlow is imported only when this model is requested."""
+
+from functools import lru_cache
 
 import numpy as np
-import tensorflow as tf
-from colorama import Fore, Style, init, deinit
-from keras.models import load_model
-from src.Utils import Expected_Value
-from src.Utils import Kelly_Criterion as kc
 
-init()
-
-BASE_DIR = Path(__file__).resolve().parents[2]
-MODEL_DIR = BASE_DIR / "Models"
-LEGACY_MODEL_DIR = MODEL_DIR / "NN_Models"
-ML_PATTERN = re.compile(r"Trained-Model-ML-(\d+(?:\.\d+)?)")
-OU_PATTERN = re.compile(r"Trained-Model-OU-(\d+(?:\.\d+)?)")
-
-_model = None
-_ou_model = None
+from src.Predict.artifacts import revision, select_model, validate_schema
+from src.Predict.results import legacy_games, predict_games, print_predictions
+from src.Utils.features import ordered_inputs
 
 
-def _list_model_candidates(prefix):
-    candidates = []
-    for base in (MODEL_DIR, LEGACY_MODEL_DIR):
-        if not base.exists():
-            continue
-        for path in base.glob(f"{prefix}*"):
-            if path.is_dir():
-                candidates.append(path)
-                continue
-            if path.suffix in {".keras", ".h5"}:
-                candidates.append(path)
-    return candidates
+@lru_cache(maxsize=2)
+def _load(path, medians, totals, version):
+    from keras.models import load_model
+
+    model = load_model(str(path), compile=False)
+    width = model.input_shape[-1]
+    validate_schema(path, "nn", totals, width)
+    fill = np.loadtxt(medians) if medians.exists() else None
+    if fill is not None and (fill.shape != (width,) or not np.isfinite(fill).all()):
+        raise ValueError(f"Invalid training medians for {path.name}")
+    return model, fill
 
 
-def _select_best_model(prefix, pattern):
-    candidates = _list_model_candidates(prefix)
-    if not candidates:
-        raise FileNotFoundError(f"No model found for prefix {prefix} in {MODEL_DIR}")
+def probabilities(frame, totals, *, normalized=None):
+    import tensorflow as tf
 
-    def score(path):
-        match = pattern.search(path.name)
-        accuracy = float(match.group(1)) if match else 0.0
-        if not (0.0 <= accuracy <= 100.0):
-            accuracy = 0.0
-        return (accuracy, path.stat().st_mtime)
-
-    return max(candidates, key=score)
-
-
-def _load_models():
-    global _model, _ou_model
-    if _model is None:
-        ml_path = _select_best_model("Trained-Model-ML-", ML_PATTERN)
-        _model = load_model(str(ml_path), compile=False)
-    if _ou_model is None:
-        ou_path = _select_best_model("Trained-Model-OU-", OU_PATTERN)
-        _ou_model = load_model(str(ou_path), compile=False)
+    path = select_model("nn", totals)
+    medians = path.with_suffix(".medians.txt")
+    version = revision(path, path.with_suffix(".features.txt"), medians)
+    model, fill = _load(path, medians, totals, version)
+    if normalized is None:
+        values = ordered_inputs(frame, "nn", totals)
+        if fill is not None:
+            values = np.where(np.isfinite(values), values, fill)
+        normalized = tf.keras.utils.normalize(values, axis=1)
+    return model.predict(normalized, verbose=0)
 
 
 def nn_runner(data, todays_games_uo, frame_ml, games, home_team_odds, away_team_odds, kelly_criterion):
-    _load_models()
+    """Compatibility entry point for a pre-normalized moneyline matrix."""
+    matchups = legacy_games(games, todays_games_uo, home_team_odds, away_team_odds)
 
-    ml_predictions_array = []
+    def score(frame, totals):
+        return probabilities(frame, totals, normalized=None if totals else data)
 
-    for row in data:
-        ml_predictions_array.append(_model.predict(np.array([row])))
-
-    frame_uo = copy.deepcopy(frame_ml)
-    frame_uo['OU'] = np.asarray(todays_games_uo)
-    data = frame_uo.values
-    data = data.astype(float)
-    data = tf.keras.utils.normalize(data, axis=1)
-
-    ou_predictions_array = []
-
-    for row in data:
-        ou_predictions_array.append(_ou_model.predict(np.array([row])))
-
-    count = 0
-    for game in games:
-        home_team = game[0]
-        away_team = game[1]
-        winner = int(np.argmax(ml_predictions_array[count]))
-        under_over = int(np.argmax(ou_predictions_array[count]))
-        winner_confidence = ml_predictions_array[count]
-        un_confidence = ou_predictions_array[count]
-        if winner == 1:
-            winner_confidence = round(winner_confidence[0][1] * 100, 1)
-            if under_over == 0:
-                un_confidence = round(ou_predictions_array[count][0][0] * 100, 1)
-                print(
-                    Fore.GREEN + home_team + Style.RESET_ALL + Fore.CYAN + f" ({winner_confidence}%)" + Style.RESET_ALL + ' vs ' + Fore.RED + away_team + Style.RESET_ALL + ': ' +
-                    Fore.MAGENTA + 'UNDER ' + Style.RESET_ALL + str(todays_games_uo[
-                                                                        count]) + Style.RESET_ALL + Fore.CYAN + f" ({un_confidence}%)" + Style.RESET_ALL)
-            else:
-                un_confidence = round(ou_predictions_array[count][0][1] * 100, 1)
-                print(
-                    Fore.GREEN + home_team + Style.RESET_ALL + Fore.CYAN + f" ({winner_confidence}%)" + Style.RESET_ALL + ' vs ' + Fore.RED + away_team + Style.RESET_ALL + ': ' +
-                    Fore.BLUE + 'OVER ' + Style.RESET_ALL + str(todays_games_uo[
-                                                                    count]) + Style.RESET_ALL + Fore.CYAN + f" ({un_confidence}%)" + Style.RESET_ALL)
-        else:
-            winner_confidence = round(winner_confidence[0][0] * 100, 1)
-            if under_over == 0:
-                un_confidence = round(ou_predictions_array[count][0][0] * 100, 1)
-                print(
-                    Fore.RED + home_team + Style.RESET_ALL + ' vs ' + Fore.GREEN + away_team + Style.RESET_ALL + Fore.CYAN + f" ({winner_confidence}%)" + Style.RESET_ALL + ': ' +
-                    Fore.MAGENTA + 'UNDER ' + Style.RESET_ALL + str(todays_games_uo[
-                                                                        count]) + Style.RESET_ALL + Fore.CYAN + f" ({un_confidence}%)" + Style.RESET_ALL)
-            else:
-                un_confidence = round(ou_predictions_array[count][0][1] * 100, 1)
-                print(
-                    Fore.RED + home_team + Style.RESET_ALL + ' vs ' + Fore.GREEN + away_team + Style.RESET_ALL + Fore.CYAN + f" ({winner_confidence}%)" + Style.RESET_ALL + ': ' +
-                    Fore.BLUE + 'OVER ' + Style.RESET_ALL + str(todays_games_uo[
-                                                                    count]) + Style.RESET_ALL + Fore.CYAN + f" ({un_confidence}%)" + Style.RESET_ALL)
-        count += 1
-    if kelly_criterion:
-        print("------------Expected Value & Kelly Criterion-----------")
-    else:
-        print("---------------------Expected Value--------------------")
-    count = 0
-    for game in games:
-        home_team = game[0]
-        away_team = game[1]
-        ev_home = ev_away = 0
-        if home_team_odds[count] and away_team_odds[count]:
-            ev_home = float(
-                Expected_Value.expected_value(ml_predictions_array[count][0][1], int(home_team_odds[count])))
-            ev_away = float(
-                Expected_Value.expected_value(ml_predictions_array[count][0][0], int(away_team_odds[count])))
-        expected_value_colors = {'home_color': Fore.GREEN if ev_home > 0 else Fore.RED,
-                                 'away_color': Fore.GREEN if ev_away > 0 else Fore.RED}
-        bankroll_descriptor = ' Fraction of Bankroll: '
-        bankroll_fraction_home = bankroll_descriptor + str(
-            kc.calculate_kelly_criterion(home_team_odds[count], ml_predictions_array[count][0][1])) + '%'
-        bankroll_fraction_away = bankroll_descriptor + str(
-            kc.calculate_kelly_criterion(away_team_odds[count], ml_predictions_array[count][0][0])) + '%'
-
-        print(home_team + ' EV: ' + expected_value_colors['home_color'] + str(ev_home) + Style.RESET_ALL + (
-            bankroll_fraction_home if kelly_criterion else ''))
-        print(away_team + ' EV: ' + expected_value_colors['away_color'] + str(ev_away) + Style.RESET_ALL + (
-            bankroll_fraction_away if kelly_criterion else ''))
-        count += 1
-
-    deinit()
+    results = predict_games(matchups, frame_ml, score)
+    print_predictions(results, kelly_criterion, home_first=True)
+    return results
