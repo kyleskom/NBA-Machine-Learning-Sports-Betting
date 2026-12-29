@@ -1,4 +1,3 @@
-import importlib.util
 import sqlite3
 import tempfile
 import unittest
@@ -6,11 +5,9 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+import toml
 
-CREATE_GAMES_PATH = Path(__file__).resolve().parents[1] / "src" / "Process-Data" / "Create_Games.py"
-SPEC = importlib.util.spec_from_file_location("create_games", CREATE_GAMES_PATH)
-create_games = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(create_games)
+from src.processing import games as create_games
 
 
 class TestCreateGames(unittest.TestCase):
@@ -63,8 +60,8 @@ class TestCreateGames(unittest.TestCase):
         odds_rows = [
             {
                 "Date": "2025-01-02",
-                "Home": "Team A",
-                "Away": "Team B",
+                "Home": "Atlanta Hawks",
+                "Away": "Boston Celtics",
                 "OU": 210.5,
                 "Points": 205.0,
                 "Win_Margin": 5,
@@ -90,34 +87,15 @@ class TestCreateGames(unittest.TestCase):
             with sqlite3.connect(teams_path) as con:
                 team_df.to_sql("2025-01-02", con, if_exists="replace", index=False)
 
-            original_config_path = create_games.CONFIG_PATH
-            original_odds_path = create_games.ODDS_DB_PATH
-            original_teams_path = create_games.TEAMS_DB_PATH
-            original_output_path = create_games.OUTPUT_DB_PATH
-            original_output_table = create_games.OUTPUT_TABLE
-            original_team_map = create_games.TEAM_INDEX_BY_SEASON
+            config_path = Path(tmpdir) / "config.toml"
+            with config_path.open("w") as file:
+                toml.dump(config, file)
+            create_games.main(config=config_path, odds_db=odds_path, teams_db=teams_path, output=out_path)
 
-            try:
-                create_games.CONFIG_PATH = Path(tmpdir) / "config.toml"
-                create_games.ODDS_DB_PATH = odds_path
-                create_games.TEAMS_DB_PATH = teams_path
-                create_games.OUTPUT_DB_PATH = out_path
-                create_games.OUTPUT_TABLE = "dataset_test"
-                create_games.TEAM_INDEX_BY_SEASON = {"2023-24": {"Team A": 0, "Team B": 1}}
-
-                create_games.toml.dump(config, create_games.CONFIG_PATH.open("w"))
-                create_games.main()
-
-                with sqlite3.connect(out_path) as con:
-                    df = pd.read_sql_query('SELECT * FROM "dataset_test"', con)
-            finally:
-                create_games.CONFIG_PATH = original_config_path
-                create_games.ODDS_DB_PATH = original_odds_path
-                create_games.TEAMS_DB_PATH = original_teams_path
-                create_games.OUTPUT_DB_PATH = original_output_path
-                create_games.OUTPUT_TABLE = original_output_table
-                create_games.TEAM_INDEX_BY_SEASON = original_team_map
+            with sqlite3.connect(out_path) as con:
+                df = pd.read_sql_query('SELECT * FROM "dataset_2012-26"', con)
 
         self.assertEqual(len(df.index), 1)
         self.assertIn("Score", df.columns)
         self.assertIn("OU-Cover", df.columns)
+        self.assertEqual(list(df.iloc[0, -6:]), [205.0, 1.0, 210.5, 0.0, 2.0, 4.0])

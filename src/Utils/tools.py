@@ -1,8 +1,7 @@
-import re
-from datetime import datetime
-
 import pandas as pd
 import requests
+
+from src.processing.legacy_dates import parse_rest_date as get_date
 
 from .Dictionaries import team_index_current
 
@@ -31,53 +30,46 @@ data_headers = {
 }
 
 
-def get_json_data(url):
-    raw_data = requests.get(url, headers=data_headers)
+def request_json(url, headers):
+    """Handle transport and decode failures at the provider boundary."""
     try:
-        json = raw_data.json()
-    except Exception as e:
-        print(e)
+        response = requests.get(url, headers=headers, timeout=30)
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        print(f"NBA request failed ({type(exc).__name__})")
         return {}
-    return json.get('resultSets')
+    return payload if isinstance(payload, dict) else {}
+
+
+def get_json_data(url):
+    return request_json(url, data_headers).get("resultSets", {})
 
 
 def get_todays_games_json(url):
-    raw_data = requests.get(url, headers=games_header)
-    json = raw_data.json()
-    return json.get('gs').get('g')
+    scores = request_json(url, games_header).get("gs")
+    if not isinstance(scores, dict) or 'g' not in scores:
+        return None
+    return scores.get("g") or []
 
 
 def to_data_frame(data):
-    try:
-        data_list = data[0]
-    except Exception as e:
-        print(e)
-        return pd.DataFrame(data={})
-    return pd.DataFrame(data=data_list.get('rowSet'), columns=data_list.get('headers'))
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        return pd.DataFrame()
+    return pd.DataFrame(data[0].get("rowSet"), columns=data[0].get("headers"))
 
 
 def create_todays_games(input_list):
-    games = []
-    for game in input_list:
-        home = game.get('h')
-        away = game.get('v')
-        home_team = home.get('tc') + ' ' + home.get('tn')
-        away_team = away.get('tc') + ' ' + away.get('tn')
-        games.append([home_team, away_team])
-    return games
+    def full_name(team):
+        return f"{team['tc']} {team['tn']}"
+
+    return [[full_name(game["h"]), full_name(game["v"])] for game in input_list]
 
 
 def create_todays_games_from_odds(input_dict):
     games = []
-    for game in input_dict.keys():
-        home_team, away_team = game.split(":")
-        if home_team not in team_index_current or away_team not in team_index_current:
-            continue
-        games.append([home_team, away_team])
+    for key in input_dict:
+        home, _, away = key.partition(":")
+        if home in team_index_current and away in team_index_current:
+            games.append([home, away])
     return games
-
-
-def get_date(date_string):
-    year1, month, day = re.search(r'(\d+)-\d+-(\d\d)(\d\d)', date_string).groups()
-    year = year1 if int(month) > 8 else int(year1) + 1
-    return datetime.strptime(f"{year}-{month}-{day}", '%Y-%m-%d')

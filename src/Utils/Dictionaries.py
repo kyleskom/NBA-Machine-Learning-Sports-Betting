@@ -33,201 +33,51 @@ team_codes = {
     'Washington': 'Washington Wizards',
 }
 
-team_index_07 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Charlotte Bobcats': 2,
-    'Chicago Bulls': 3,
-    'Cleveland Cavaliers': 4,
-    'Dallas Mavericks': 5,
-    'Denver Nuggets': 6,
-    'Detroit Pistons': 7,
-    'Golden State Warriors': 8,
-    'Houston Rockets': 9,
-    'Indiana Pacers': 10,
-    'Los Angeles Clippers': 11,
-    'Los Angeles Lakers': 12,
-    'Memphis Grizzlies': 13,
-    'Miami Heat': 14,
-    'Milwaukee Bucks': 15,
-    'Minnesota Timberwolves': 16,
-    'New Jersey Nets': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Orlando Magic': 20,
-    'Philadelphia 76ers': 21,
-    'Phoenix Suns': 22,
-    'Portland Trail Blazers': 23,
-    'Sacramento Kings': 24,
-    'San Antonio Spurs': 25,
-    'Seattle SuperSonics': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
+
+def _team_index(*, seattle=False, new_jersey=False, current=False):
+    """Reproduce the alphabetical row order of each historical stats feed."""
+    names = set(team_codes.values())
+    names.remove("Oklahoma City Thunder" if seattle else "Seattle SuperSonics")
+    names.remove("Brooklyn Nets" if new_jersey else "New Jersey Nets")
+    if current:
+        names.remove("Charlotte Bobcats")
+        names.add("Charlotte Hornets")
+
+    positions = {}
+    for position, name in enumerate(sorted(names)):
+        positions[name] = position
+        if current and name == "Los Angeles Clippers":
+            positions["LA Clippers"] = position
+    return positions
+
+
+team_index_07 = _team_index(seattle=True, new_jersey=True)
+team_index_08 = _team_index(new_jersey=True)
+team_index_12 = _team_index()
+team_index_13 = team_index_12.copy()
+team_index_14 = team_index_12.copy()
+team_index_current = _team_index(current=True)
+
+_ALIASES = {
+    "Los Angeles Clippers": "LA Clippers",
+    "Charlotte Bobcats": "Charlotte Hornets",
+    "New Orleans Hornets": "New Orleans Pelicans",
 }
 
-team_index_08 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Charlotte Bobcats': 2,
-    'Chicago Bulls': 3,
-    'Cleveland Cavaliers': 4,
-    'Dallas Mavericks': 5,
-    'Denver Nuggets': 6,
-    'Detroit Pistons': 7,
-    'Golden State Warriors': 8,
-    'Houston Rockets': 9,
-    'Indiana Pacers': 10,
-    'Los Angeles Clippers': 11,
-    'Los Angeles Lakers': 12,
-    'Memphis Grizzlies': 13,
-    'Miami Heat': 14,
-    'Milwaukee Bucks': 15,
-    'Minnesota Timberwolves': 16,
-    'New Jersey Nets': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
 
-team_index_12 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
+def canonical_team(name):
+    """Normalize only for matching. Keep each provider's original display name."""
+    return _ALIASES.get(name, name)
 
-team_index_13 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
 
-team_index_14 = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Bobcats': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
-
-team_index_current = {
-    'Atlanta Hawks': 0,
-    'Boston Celtics': 1,
-    'Brooklyn Nets': 2,
-    'Charlotte Hornets': 3,
-    'Chicago Bulls': 4,
-    'Cleveland Cavaliers': 5,
-    'Dallas Mavericks': 6,
-    'Denver Nuggets': 7,
-    'Detroit Pistons': 8,
-    'Golden State Warriors': 9,
-    'Houston Rockets': 10,
-    'Indiana Pacers': 11,
-    'Los Angeles Clippers': 12,
-    'LA Clippers': 12,
-    'Los Angeles Lakers': 13,
-    'Memphis Grizzlies': 14,
-    'Miami Heat': 15,
-    'Milwaukee Bucks': 16,
-    'Minnesota Timberwolves': 17,
-    'New Orleans Pelicans': 18,
-    'New York Knicks': 19,
-    'Oklahoma City Thunder': 20,
-    'Orlando Magic': 21,
-    'Philadelphia 76ers': 22,
-    'Phoenix Suns': 23,
-    'Portland Trail Blazers': 24,
-    'Sacramento Kings': 25,
-    'San Antonio Spurs': 26,
-    'Toronto Raptors': 27,
-    'Utah Jazz': 28,
-    'Washington Wizards': 29
-}
+def team_positions(names):
+    """Index a stats feed by identity, even when the rows have been shuffled."""
+    positions = {}
+    for position, raw_name in enumerate(names):
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError(f"Missing team name at position {position}")
+        name = canonical_team(raw_name)
+        if name in positions:
+            raise ValueError(f"Ambiguous team name: {name!r}")
+        positions[name] = position
+    return positions
