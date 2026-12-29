@@ -1,3 +1,4 @@
+import os
 from datetime import date
 import json
 from flask import Flask, render_template,jsonify
@@ -75,7 +76,7 @@ def get_player_data(team_abv):
     """Fetch player data for a given team abbreviation"""
     url = "https://tank01-fantasy-stats.p.rapidapi.com/getNBATeamRoster"
     headers = {
-        "x-rapidapi-key": "a0f0cd0b5cmshfef96ed37a9cda6p1f67bajsnfcdd16f37df8",
+        "x-rapidapi-key": os.environ.get("RAPIDAPI_KEY", ""),
         "x-rapidapi-host": "tank01-fantasy-stats.p.rapidapi.com"
     }
     querystring = {"teamAbv": team_abv}
@@ -152,7 +153,7 @@ def team_data(team_name):
 @app.route("/player-stats/<player_id>")
 def player_stats(player_id):
     headers = {
-        "x-rapidapi-key": "a0f0cd0b5cmshfef96ed37a9cda6p1f67bajsnfcdd16f37df8",
+        "x-rapidapi-key": os.environ.get("RAPIDAPI_KEY", ""),
         "x-rapidapi-host": "tank01-fantasy-stats.p.rapidapi.com"
     }
     

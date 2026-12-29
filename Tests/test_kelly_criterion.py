@@ -1,25 +1,18 @@
 import unittest
-from src.Utils import Kelly_Criterion as kc
+
+from src.Utils import Kelly_Criterion
 
 
 class TestKellyCriterion(unittest.TestCase):
-
-    def test_calculate_kelly_criterion_1(self):
-        result = kc.calculate_kelly_criterion(-110, .6)
-        self.assertEqual(result, 16.04)
-
-    def test_calculate_kelly_criterion_2(self):
-        result = kc.calculate_kelly_criterion(-110, .4)
-        self.assertEqual(result, 0)
-
-    def test_calculate_kelly_criterion_3(self):
-        result = kc.calculate_kelly_criterion(400, .35)
-        self.assertEqual(result, 18.75)
-
-    def test_calculate_kelly_criterion_4(self):
-        result = kc.calculate_kelly_criterion(-500, .85)
-        self.assertEqual(result, 10)
-
-    def test_calculate_kelly_criterion_5(self):
-        result = kc.calculate_kelly_criterion(100, .99)
-        self.assertEqual(result, 98)
+    def test_percentage_of_bankroll(self):
+        cases = [
+            ("rounded payout", -110, .6, 16.04),
+            ("zero floor", -110, .4, 0),
+            ("underdog", 400, .35, 18.75),
+            ("favorite", -500, .85, 10),
+            ("even money", 100, .99, 98),
+        ]
+        for name, price, probability, expected in cases:
+            with self.subTest(name=name):
+                result = Kelly_Criterion.calculate_kelly_criterion(price, probability)
+                self.assertEqual(result, expected)

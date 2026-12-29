@@ -1,37 +1,20 @@
 import unittest
+
 from src.Utils import Expected_Value
 
 
 class TestExpectedValue(unittest.TestCase):
-
-    def test_expected_value_1(self):
-        result = Expected_Value.expected_value(.76, -200)
-        self.assertEqual(result, 14)
-
-    def test_expected_value_2(self):
-        result = Expected_Value.expected_value(.3, -500)
-        self.assertEqual(result, -64)
-
-    def test_expected_value_3(self):
-        result = Expected_Value.expected_value(.6, 250)
-        self.assertEqual(result, 110)
-
-    def test_expected_value_4(self):
-        result = Expected_Value.expected_value(.2, -200)
-        self.assertEqual(result, -70)
-
-    def test_expected_value_5(self):
-        result = Expected_Value.expected_value(.8137, -200)
-        self.assertEqual(result, 22.05)
-
-    def test_expected_value_6(self):
-        result = Expected_Value.expected_value(.2175, -550)
-        self.assertEqual(result, -74.30)
-
-    def test_expected_value_7(self):
-        result = Expected_Value.expected_value(.5298, 1000)
-        self.assertEqual(result, 482.78)
-
-    def test_expected_value_8(self):
-        result = Expected_Value.expected_value(.638, 275)
-        self.assertEqual(result, 139.25)
+    def test_value_per_hundred(self):
+        cases = [
+            ("favorite", .76, -200, 14),
+            ("large favorite", .3, -500, -64),
+            ("underdog", .6, 250, 110),
+            ("negative edge", .2, -200, -70),
+            ("fractional probability", .8137, -200, 22.05),
+            ("repeating payout", .2175, -550, -74.30),
+            ("long shot", .5298, 1000, 482.78),
+            ("fractional profit", .638, 275, 139.25),
+        ]
+        for name, probability, price, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(Expected_Value.expected_value(probability, price), expected)
