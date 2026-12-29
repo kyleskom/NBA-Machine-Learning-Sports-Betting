@@ -1,173 +1,97 @@
+"""Verify the ordered model inputs for a dataset, live slate or CSV headers."""
+
 import argparse
-import sqlite3
-from datetime import datetime
-from pathlib import Path
+import csv
+import json
 import sys
+import zipfile
+from pathlib import Path
 
-import numpy as np
-import pandas as pd
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-try:
-    import xgboost as xgb
-except ImportError:
-    xgb = None
+from src.Predict.artifacts import select_model, validate_schema
+from src.Utils.features import canonical_columns, check_order, feature_names, ordered_inputs
+from src.training.common import DATASET_DB, MONEYLINE, TOTALS, load_dataset, prepare_frame
 
-try:
+
+def model_inputs(path, family):
+    if family == "xgb":
+        learner = json.loads(path.read_text())["learner"]
+        return int(learner["learner_model_param"]["num_feature"]), learner.get("feature_names")
+    if path.suffix == ".keras" and zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            layers = json.loads(archive.read("config.json"))["config"]["layers"]
+        shape = layers[0]["config"]
+        return (shape.get("batch_input_shape") or shape["batch_shape"])[-1], None
+
     from keras.models import load_model
-except ImportError:
-    load_model = None
 
-BASE_DIR = Path(__file__).resolve().parents[1]
-DATASET_DB = BASE_DIR / "Data" / "dataset.sqlite"
-MODEL_DIR = BASE_DIR / "Models"
-
-DROP_COLUMNS_ML = [
-    "Score",
-    "Home-Team-Win",
-    "TEAM_NAME",
-    "TEAM_ID",
-    "Date",
-    "TEAM_NAME.1",
-    "TEAM_ID.1",
-    "Date.1",
-    "OU",
-    "OU-Cover",
-]
-DROP_COLUMNS_UO = [
-    "Score",
-    "Home-Team-Win",
-    "TEAM_NAME",
-    "TEAM_ID",
-    "Date",
-    "TEAM_NAME.1",
-    "TEAM_ID.1",
-    "Date.1",
-    "OU-Cover",
-]
-
-
-def get_table_columns(dataset_name):
-    with sqlite3.connect(DATASET_DB) as con:
-        df = pd.read_sql_query(f'SELECT * FROM "{dataset_name}" LIMIT 1', con)
-    return list(df.columns)
-
-
-def get_training_columns(dataset_name, drop_columns):
-    cols = get_table_columns(dataset_name)
-    return [col for col in cols if col not in drop_columns]
-
-
-def load_frame_columns(path):
-    df = pd.read_csv(path)
-    return list(df.columns)
+    return load_model(str(path), compile=False).input_shape[-1], None
 
 
 def load_live_frames():
-    sys.path.insert(0, str(BASE_DIR))
-    from main import create_todays_games_data, load_schedule, DATA_URL, TODAYS_GAMES_URL
-    from src.Utils.tools import get_json_data, to_data_frame, get_todays_games_json, create_todays_games
+    from main import load_slate
 
-    stats_json = get_json_data(DATA_URL)
-    df = to_data_frame(stats_json)
-    schedule_df = load_schedule()
-    today = datetime.today()
-    games = create_todays_games(get_todays_games_json(TODAYS_GAMES_URL))
-    data, todays_games_uo, frame_ml, _, _ = create_todays_games_data(
-        games, df, None, schedule_df, today
-    )
-    if frame_ml is None or frame_ml.empty:
-        raise RuntimeError("No games found to build inference frames.")
-    frame_uo = frame_ml.copy()
-    frame_uo["OU"] = np.asarray(todays_games_uo, dtype=float)
-    return frame_ml, frame_uo
+    games, frame = load_slate(None, interactive=True)
+    if not games:
+        raise ValueError("No games found to build inference frames.")
+    return frame, frame.assign(OU=[g.total for g in games])
 
 
-def find_latest_model(pattern):
-    candidates = list(MODEL_DIR.rglob(pattern))
-    if not candidates:
-        return None
-    return max(candidates, key=lambda path: path.stat().st_mtime)
+def load_frame_columns(path):
+    # pandas would disambiguate duplicate headers before we could check them.
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        return canonical_columns(next(csv.reader(source), []))
 
 
-def describe_model_input(model_path, label):
-    if model_path is None:
-        print(f"{label} model: not found")
-        return None
-    if load_model is None:
-        print(f"{label} model: keras not installed")
-        return None
-    model = load_model(str(model_path), compile=False)
-    input_features = model.input_shape[-1]
-    print(f"{label} model input features: {input_features} ({model_path})")
-    return input_features
+def check(args):
+    dataset = load_dataset(args.dataset, args.database)
+    live = load_live_frames() if args.use_live else None
+    families = ("xgb", "nn") if args.family == "both" else (args.family,)
+    for kind, target, frame_csv in (("ml", MONEYLINE, args.frame_ml), ("uo", TOTALS, args.frame_uo)):
+        totals = target.totals
+        if frame_csv:
+            # Both runners accept the same live frame, where the line is appended.
+            layout = "nn" if args.family == "both" else args.family
+            check_order(load_frame_columns(frame_csv), feature_names(layout, totals))
+
+        for family in families:
+            training, _, _ = prepare_frame(dataset, target, family)
+            expected = feature_names(family, totals)
+            check_order(training.columns, expected)
+            if live:
+                ordered_inputs(live[int(totals)], family, totals)
+            override = getattr(args, f"{family}_{kind}_model")
+            path = override or select_model(family, totals, latest=args.latest)
+            width, names = model_inputs(path, family)
+            validate_schema(path, family, totals, width, names)
+            print(f"{family.upper()} {kind.upper()}: {width} ordered inputs, {path}")
+            if override or args.latest:
+                try:
+                    selected = select_model(family, totals)
+                except FileNotFoundError:
+                    selected = "no default artifact"
+                print(f"  Runner selection: {selected}")
 
 
-def describe_xgb_input(model_path, label):
-    if model_path is None:
-        print(f"{label} model: not found")
-        return None
-    if xgb is None:
-        print(f"{label} model: xgboost not installed")
-        return None
-    booster = xgb.Booster()
-    booster.load_model(str(model_path))
-    feature_count = booster.num_features()
-    print(f"{label} model input features: {feature_count} ({model_path})")
-    return feature_count
-
-
-def compare_columns(label, train_cols, infer_cols):
-    train_set = set(train_cols)
-    infer_set = set(infer_cols)
-    missing = sorted(train_set - infer_set)
-    extra = sorted(infer_set - train_set)
-    print(f"{label} columns: train={len(train_cols)} infer={len(infer_cols)}")
-    print(f"{label} missing: {len(missing)}; extra: {len(extra)}")
-    if missing:
-        print(f"{label} missing sample: {', '.join(missing[:20])}")
-    if extra:
-        print(f"{label} extra sample: {', '.join(extra[:20])}")
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Compare training vs inference feature sizes.")
-    parser.add_argument("--dataset", default="dataset_2012-26_new", help="Dataset table name.")
-    parser.add_argument("--frame-ml", help="CSV path to inference frame_ml.")
-    parser.add_argument("--frame-uo", help="CSV path to inference frame_uo.")
-    parser.add_argument("--use-live", action="store_true", help="Build inference frames from live data.")
-    parser.add_argument("--nn-ml-model", help="Path to NN ML model.")
-    parser.add_argument("--nn-uo-model", help="Path to NN OU model.")
-    parser.add_argument("--xgb-ml-model", help="Path to XGBoost ML model.")
-    parser.add_argument("--xgb-uo-model", help="Path to XGBoost OU model.")
-    args = parser.parse_args()
-
-    train_cols_ml = get_training_columns(args.dataset, DROP_COLUMNS_ML)
-    train_cols_uo = get_training_columns(args.dataset, DROP_COLUMNS_UO)
-    print(f"Training columns ML: {len(train_cols_ml)}")
-    print(f"Training columns OU: {len(train_cols_uo)}")
-
-    frame_ml = frame_uo = None
-    if args.use_live:
-        frame_ml, frame_uo = load_live_frames()
-    if args.frame_ml:
-        frame_ml = pd.read_csv(args.frame_ml)
-    if args.frame_uo:
-        frame_uo = pd.read_csv(args.frame_uo)
-
-    if frame_ml is not None:
-        compare_columns("ML", train_cols_ml, list(frame_ml.columns))
-    if frame_uo is not None:
-        compare_columns("OU", train_cols_uo, list(frame_uo.columns))
-
-    nn_ml_model = Path(args.nn_ml_model) if args.nn_ml_model else find_latest_model("Trained-Model-ML-*")
-    nn_ou_model = Path(args.nn_uo_model) if args.nn_uo_model else find_latest_model("Trained-Model-OU-*")
-    describe_model_input(nn_ml_model, "NN ML")
-    describe_model_input(nn_ou_model, "NN OU")
-
-    xgb_ml_model = Path(args.xgb_ml_model) if args.xgb_ml_model else find_latest_model("XGBoost_*_ML*.json")
-    xgb_ou_model = Path(args.xgb_uo_model) if args.xgb_uo_model else find_latest_model("XGBoost_*_UO*.json")
-    describe_xgb_input(xgb_ml_model, "XGB ML")
-    describe_xgb_input(xgb_ou_model, "XGB OU")
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", default="dataset_2012-26", help="Training table name.")
+    parser.add_argument("--database", type=Path, default=DATASET_DB, help="Path to the training database.")
+    parser.add_argument("--family", choices=["xgb", "nn", "both"], default="both",
+                        help="CSV headers must follow this model's order, or live order for both.")
+    parser.add_argument("--frame-ml", type=Path, help="CSV with moneyline features.")
+    parser.add_argument("--frame-uo", type=Path, help="CSV with totals features.")
+    parser.add_argument("--use-live", action="store_true", help="Fetch today's slate and prompt for lines.")
+    parser.add_argument("--latest", action="store_true", help="Scan for newest files instead of runner defaults.")
+    for family in ("nn", "xgb"):
+        for kind in ("ml", "uo"):
+            parser.add_argument(f"--{family}-{kind}-model", type=Path, help="Override model path.")
+    try:
+        check(parser.parse_args(argv))
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

@@ -87,9 +87,14 @@ a {
     border-bottom: 1px solid var(--stroke);
 }
 
-.nav {
+.nav,
+.hero,
+.section {
     max-width: 1200px;
     margin: 0 auto;
+}
+
+.nav {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -181,15 +186,17 @@ a {
     border-color: rgba(255, 255, 255, 0.2);
 }
 
+.hero,
+.section {
+    position: relative;
+    z-index: 1;
+}
+
 .hero {
-    max-width: 1200px;
-    margin: 0 auto;
     padding: 72px 24px 40px;
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
     gap: 48px;
-    position: relative;
-    z-index: 1;
 }
 
 .eyebrow {
@@ -296,11 +303,7 @@ h3 {
 }
 
 .section {
-    max-width: 1200px;
-    margin: 0 auto;
     padding: 64px 24px 32px;
-    position: relative;
-    z-index: 1;
 }
 
 .section-header {
@@ -317,16 +320,25 @@ h3 {
     margin: 8px 0 0;
 }
 
-.feature-grid {
+.feature-grid,
+.insights-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.feature-grid {
     gap: 18px;
+}
+
+.feature-card,
+.insight-card {
+    border-radius: var(--radius-md);
+    border: 1px solid var(--stroke);
 }
 
 .feature-card {
     background: var(--surface);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--stroke);
     padding: 20px;
     min-height: 140px;
 }
@@ -336,10 +348,14 @@ h3 {
     margin-bottom: 10px;
 }
 
-.feature-card p {
+.feature-card p,
+.insight-card p {
     color: var(--muted);
     font-size: 14px;
     margin: 0;
+}
+
+.feature-card p {
     line-height: 1.5;
 }
 
@@ -371,16 +387,19 @@ h3 {
     flex-wrap: wrap;
 }
 
-.team-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+.team-name,
+.player-card {
+    text-align: left;
+    color: inherit;
+    cursor: pointer;
 }
 
 .team-name {
+    border: 0;
+    padding: 0;
+    background: transparent;
     font-size: 18px;
     font-weight: 600;
-    cursor: pointer;
 }
 
 .team-name:hover {
@@ -457,6 +476,12 @@ h3 {
     color: #f2d98c;
 }
 
+.ou-chip.push {
+    background: rgba(35, 214, 198, 0.12);
+    border-color: rgba(35, 214, 198, 0.4);
+    color: var(--accent-2);
+}
+
 .book-lines {
     display: grid;
     gap: 10px;
@@ -518,28 +543,14 @@ h3 {
     padding: 18px 0;
 }
 
-.insights-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 16px;
-}
-
 .insight-card {
     padding: 18px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--stroke);
     background: rgba(16, 22, 38, 0.75);
 }
 
 .insight-card h4 {
     margin: 0 0 8px;
     font-size: 16px;
-}
-
-.insight-card p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 14px;
 }
 
 .footer {
@@ -550,18 +561,14 @@ h3 {
 }
 
 .reveal {
+    transition: opacity 0.6s ease, transform 0.6s ease;
+    transition-delay: var(--delay, 0ms);
+}
+
+.reveal.is-pending {
     opacity: 0;
     transform: translateY(18px);
-    transition: opacity 0.6s ease, transform 0.6s ease;
-}
-
-.reveal.is-visible {
-    opacity: 1;
-    transform: translateY(0);
-}
-
-.reveal[data-delay] {
-    transition-delay: var(--delay, 0ms);
+    transition: none;
 }
 
 @media (max-width: 980px) {
@@ -587,6 +594,16 @@ h3 {
     .game-header {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .matchup {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 8px;
+    }
+
+    .matchup .team-name:first-child {
+        grid-column: 1 / -1;
     }
 
     .line-row {
@@ -633,7 +650,6 @@ h3 {
     border: 1px solid var(--stroke);
     background: rgba(13, 18, 32, 0.7);
     transition: transform 0.2s ease, box-shadow 0.2s ease;
-    cursor: pointer;
 }
 
 .player-card:hover {
@@ -689,6 +705,15 @@ h3 {
 .player-meta {
     color: var(--muted);
     font-size: 13px;
+}
+
+.stats-table {
+    animation: show-stats 0.3s ease-in-out;
+}
+
+@keyframes show-stats {
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 .stats-table .table {

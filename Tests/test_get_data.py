@@ -1,4 +1,3 @@
-import importlib.util
 import sqlite3
 import tempfile
 import unittest
@@ -8,10 +7,7 @@ from unittest import mock
 
 import pandas as pd
 
-GET_DATA_PATH = Path(__file__).resolve().parents[1] / "src" / "Process-Data" / "Get_Data.py"
-SPEC = importlib.util.spec_from_file_location("get_data", GET_DATA_PATH)
-get_data = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(get_data)
+from src.processing import stats as get_data
 
 
 class TestGetData(unittest.TestCase):
@@ -85,3 +81,29 @@ class TestGetData(unittest.TestCase):
                 get_data.main(config=config, db_path=db_path, today=date(2025, 10, 3))
 
             self.assertEqual(called_dates, [date(2025, 10, 2), date(2025, 10, 3)])
+
+    def test_backfill_skips_existing_and_today_and_filters_seasons(self):
+        season = {"start_date": "2025-10-01", "end_date": "2025-10-4", "start_year": "2025"}
+        config = {"data_url": "stats", "get-data": {"other": season, "2025-26": season}}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "team.sqlite"
+            with sqlite3.connect(path) as con:
+                con.execute('CREATE TABLE "2025-10-02" (id INTEGER)')
+            with mock.patch.object(get_data, "fetch_data", return_value=pd.DataFrame({"GP": [2]})) as fetch, \
+                 mock.patch.object(get_data.time, "sleep") as sleep:
+                get_data.main(config, path, date(2025, 10, 4), backfill=True, season="2025-26")
+            self.assertEqual(fetch.call_args_list, [
+                mock.call("stats", date(2025, 10, 1), "2025", "2025-26"),
+                mock.call("stats", date(2025, 10, 3), "2025", "2025-26"),
+            ])
+            self.assertEqual(sleep.call_count, 2)
+            with sqlite3.connect(path) as con:
+                self.assertEqual(con.execute('SELECT * FROM "2025-10-03"').fetchall(), [(2, "2025-10-03")])
+
+    def test_empty_stats_stop_after_three_attempts(self):
+        with mock.patch.object(get_data, "get_json_data", return_value=[{"rowSet": []}]) as fetch, \
+             mock.patch.object(get_data.time, "sleep") as sleep:
+            result = get_data.fetch_data("{0}/{1}/{2}/{3}/{4}", date(2026, 1, 5), "2025", "2025-26")
+        self.assertTrue(result.empty)
+        self.assertEqual(fetch.call_args_list, [mock.call("1/5/2025/2026/2025-26")] * 3)
+        self.assertEqual(sleep.call_count, 2)

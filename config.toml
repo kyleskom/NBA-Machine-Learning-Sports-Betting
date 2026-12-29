@@ -237,3 +237,9 @@ data_url = "https://stats.nba.com/stats/leaguedashteamstats?Conference=&DateFrom
         end_date = "2027-06-30"
         start_year = "2026"
         end_year = "2027"
+
+[live]
+season = "2026-27"
+games_url = "https://data.nba.com/data/10s/v2015/json/mobile_teams/nba/{year}/scores/00_todays_scores.json"
+stats_url = "https://stats.nba.com/stats/leaguedashteamstats?Conference=&DateFrom=&DateTo=&Division=&GameScope=&GameSegment=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&MeasureType=Base&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PaceAdjust=N&PerMode=PerGame&Period=0&PlayerExperience=&PlayerPosition=&PlusMinus=N&Rank=N&Season={season}&SeasonSegment=&SeasonType=Regular%20Season&ShotClockRange=&StarterBench=&TeamID=0&TwoWay=0&VsConference=&VsDivision="
+schedule = "nba-{year}-UTC.csv"
